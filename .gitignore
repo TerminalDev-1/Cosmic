@@ -1,0 +1,22 @@
+# Rust / Cargo
+target/
+**/*.rs.bk
+*.pdb
+
+# Compiled CUDA / Windows artifacts
+*.exe
+*.obj
+*.lib
+*.exp
+*.dll
+cuda/*.obj
+cuda/*.lib
+
+# Checkpoints, BPE caches & datasets
+*.ccosmic
+*.cbpe
+*.pt
+*.safetensors
+data/
+__pycache__/
+*.pyc

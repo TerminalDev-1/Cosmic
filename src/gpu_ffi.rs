@@ -1,0 +1,38 @@
+//! Rust FFI bindings to `cosmic_gpu.dll` (ZERO PyTorch, ZERO external crates!).
+//! Cosmic v0.4: Dynamic-scale Ultra-Low-VRAM Engine (10M -> 300M -> 1.0B on 8 GB!).
+
+#[cfg(feature = "gpu")]
+extern "C" {
+    pub fn cosmic_gpu_init(
+        v: i32,
+        b: i32,
+        t: i32,
+        l: i32,
+        d: i32,
+        f: i32,
+        kn_d: i32,
+        out_vram_mb: *mut f64,
+        out_opt_mb: *mut f64,
+    ) -> u64;
+    pub fn cosmic_gpu_free();
+    pub fn cosmic_gpu_causality_qa(out_past_diff: *mut f32, out_fut_diff: *mut f32);
+    pub fn cosmic_gpu_train_step(
+        h_idx: *const u16,
+        h_tgt: *const u16,
+        lr: f32,
+        wd: f32,
+        out_recalls: *mut i32,
+        out_wipes: *mut i32,
+    ) -> f32;
+    pub fn cosmic_gpu_eval_batch(h_idx: *const u16, h_tgt: *const u16) -> f32;
+    pub fn cosmic_gpu_sample(
+        prompt: *const u16,
+        prompt_len: i32,
+        out_buf: *mut u16,
+        max_new: i32,
+        temp: f32,
+        seed: u64,
+    );
+    pub fn cosmic_gpu_save_ckpt(path: *const std::os::raw::c_char) -> i32;
+    pub fn cosmic_gpu_load_ckpt(path: *const std::os::raw::c_char) -> i32;
+}
