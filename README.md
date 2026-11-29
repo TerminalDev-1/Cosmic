@@ -2,7 +2,14 @@
 
 **Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture (`v0.1` → `v0.5`)**
 
-> **Train a 1.024-billion-parameter model from scratch on a single 8 GB consumer GPU (`4.86 GB` total VRAM) — with ZERO PyTorch, ZERO external Rust crates, and ZERO `Q × K^T` self-attention.**
+> **A `53.43M`-parameter Transformer uses `4.95 GB` of VRAM. Cosmic trains `1,023,512,576` (`1.024B`) parameters from scratch in `4.86 GB` of VRAM.**
+>
+> **19.16× more parameters in LESS total VRAM** — on a single 8 GB RTX 4060 Ti, with ZERO PyTorch, ZERO external Rust crates, ZERO CPU offload, and ZERO `Q × K^T` self-attention.
+
+| Model | Parameters | Stack | Total System VRAM |
+| :--- | :---: | :--- | :---: |
+| `FlashRoPE-TF [50M]` | `53.43M` | PyTorch BF16 + FlashAttn + FP32 AdamW | `4.95 GB` |
+| **`Cosmic v0.5 [1B]`** | **`1.024B` (`19.16×` larger)** | **Pure Rust + Native CUDA + `V-Opt v3` (INT8)** | **`4.86 GB` (LESS VRAM)** |
 
 - **Pretrained Checkpoint (50M FineWeb-Edu):** [`VoidOSS/Cosmic-v0.5-50M-FineWebEdu`](https://huggingface.co/VoidOSS/Cosmic-v0.5-50M-FineWebEdu)
 - **License:** Apache 2.0 — Copyright 2026 Talmeez Ahmad ([`LICENSE`](LICENSE))
