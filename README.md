@@ -5,7 +5,7 @@
 > **Train a 1.024-billion-parameter model from scratch on a single 8 GB consumer GPU (`4.86 GB` total VRAM) — with ZERO PyTorch, ZERO external Rust crates, and ZERO `Q × K^T` self-attention.**
 
 - **Pretrained Checkpoint (50M FineWeb-Edu):** [`VoidOSS/Cosmic-v0.5-50M-FineWebEdu`](https://huggingface.co/VoidOSS/Cosmic-v0.5-50M-FineWebEdu)
-- **License:** Apache 2.0 ([`LICENSE`](LICENSE))
+- **License:** Apache 2.0 + Anti-Harassment Clause — Copyright 2026 Talmeez Ahmad ([`LICENSE`](LICENSE))
 
 ---
 
