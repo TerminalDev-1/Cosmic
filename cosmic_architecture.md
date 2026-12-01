@@ -54,6 +54,50 @@
 
 ---
 
-## 3. Core Engine & Pure-Rust Training Plan (Ready to Scaffold)
+## 3. Core Engine & Pure-Rust Training Plan (Implemented in `v0.1` → `v0.5`)
 - **`core.rs` (Learned Predictor Core):** Pure-Rust gated state-mixing residual core (zero `Q × K^T` attention, zero PyTorch) taking `(current 1 token + Scoped Attention table + optional surgical knowledge.rs answer)` to predict the next token ID & `@` meta-signals.
-- **`train.rs` (Pure-Rust Trainer):** Analytical backprop + lightweight optimizer right in Rust, with strict zero-leakage causality QA (`past_diff == 0.00e+00`) and live `val_BPC` + `tok/s` benchmarks.
+- **`cuda/cosmic_gpu.cu` (Native CUDA/cuBLAS FFI Engine):** Scaled `Cosmic` from pure CPU up to a live `1.024B`-parameter training run in `4.86 GB` total VRAM on a single 8 GB RTX 4060 Ti (`gpupc`), with strict zero-leakage causality QA (`past_diff == 0.00e+00`).
+
+---
+
+## 4. `Cosmic v0.6` — Next-Gen Architecture Plan (Zero Compromises)
+
+**Goal:** Solve **undercooking** (making large `1B–2B` models train fast enough to actually get smart on `gpupc`'s 8 GB RTX 4060 Ti) AND shrink checkpoints dramatically — **without** adding Transformer attention layers, **without** copying rigid 1-bit/Ternary weights, and **without** fake model-growing shortcuts.
+
+### 4.1 Core Rule: 100% Pure Cosmic
+- Keep **zero `Q × K^T` self-attention**, **zero KV cache**, **zero PyTorch**, and **zero external Rust crates**.
+- Keep **Scoped Attention**, **2D Grid Context**, **`knowledge.rs`**, and **Internal `WIPE`** completely intact.
+
+### 4.2 "Active-Brain" Sparse Cosmic (Scoped Attention + Sparse MoE Experts)
+- **The problem today:** In a standard dense model, every single token multiplies against **100% of the weights**. That makes a `2B` model `4×` slower per token than a `500M` model, so big models starve for tokens ("undercook") on a single consumer GPU.
+- **How Cosmic v0.6 solves it (plain English):**
+  - Keep Cosmic's fast `O(1)` **Scoped Attention + `knowledge.rs` + `WIPE`** memory layer exactly as-is.
+  - Split each layer's big thinking block (the SwiGLU feed-forward network) into **8 small specialist "mini-brains" (Mixture of Experts / MoE)**.
+  - For every token, a tiny learned router picks only the **top 2 specialists** and leaves the other 6 asleep.
+- **Result:** You get a **`1.5B–2B` total brain** sitting in `gpupc`'s 8 GB VRAM, *but* every token only runs the math of a **`~300M` model** — training **`4×–5×` faster** while holding `2B` worth of real knowledge.
+
+### 4.3 `Cosmic Optimizer v4` + Cosmic Codebook Compression
+- **Optimizer Rename & Upgrade:** Rename `V-Optimizer v3` → **`Cosmic Optimizer v4`** across Rust, CUDA, logs, and bump the `.ccosmic` checkpoint header from `CSM5` → `CSM6`.
+- **Cosmic Codebook (Our Own Alternative to 1-Bit / Ternary):**
+  - **What it is (plain English):** Instead of forcing every weight into rigid `-1 / +1` (1-bit) or `-1 / 0 / +1` (Ternary), `Cosmic Optimizer v4` groups weights into **blocks of 64** and gives each block its own **tiny custom palette of values** (for example, a 4-bit palette = 16 custom numbers, or a 2-bit palette = 4 custom numbers picked specifically for those 64 weights).
+  - **Everyday analogy:** It's like saving an image with a custom 16-color palette for each small tile instead of forcing the whole image into harsh black-and-white.
+  - **Result:** Shrinks saved checkpoints by **`4×–8×`** (`~250–500 MB` for a 1B model) while preserving the smooth precision Cosmic's streaming memory needs.
+
+### 4.4 Pure-Speed `gpupc` Engine Overhaul (Direction 3)
+Three concrete upgrades in `src/bpe.rs` and `cuda/cosmic_gpu.cu` that multiply real training speed on `gpupc`:
+
+1. **~3×–4× Bigger BPE Vocabulary (`2,048` → `6,144` or `8,192` tokens):**
+   - *Plain English:* Right now, Cosmic reads tiny ~1.7-character pieces per token. Bumping the vocabulary to ~6K–8K lets each token carry ~3–3.5 characters (whole common words/subwords), so **`gpupc` digests nearly `2×` more real English text per second** for the same amount of GPU math.
+   - `knowledge.rs`'s fast GPU lookup table will be updated so it still runs in `O(1)` constant time at the larger vocab size.
+2. **Cut GPU Memory Traffic in Half (`FP32` → `BF16` Internal Activations + Fused GEMMs):**
+   - *Plain English:* Currently, temporary layer outputs inside `cuda/cosmic_gpu.cu` are stored as heavy 32-bit numbers (`FP32`, 4 bytes each) and repeatedly converted back and forth to 16-bit (`BF16`, 2 bytes each) before every matrix multiply.
+   - Keeping layer workspace data in **16-bit (`BF16`)** cuts the data moving across `gpupc`'s `288 GB/s` memory bus **in half**, and fusing `mem_u` + `mem_g` into one combined matrix multiply eliminates wasted kernel launches.
+3. **Gradient Accumulation (Explained in Plain English):**
+   - *What is a gradient?* After the model reads a batch of text and checks its mistakes, the **gradient** is just the "list of nudges" telling each weight whether to move slightly up or down to make fewer mistakes next time.
+   - *The problem on an 8 GB GPU:* Because VRAM is tight at `500M–2B`, we can only fit a tiny batch of text at once (`2,048` tokens). Updating the weights after every tiny batch is like **changing your entire study strategy after grading just 1 quiz question** — super noisy, lots of zig-zagging, slower learning.
+   - *How Gradient Accumulation fixes it:* Instead of updating the weights right away, we run **4 or 8 tiny batches in a row** and **add their nudges (gradients) together** into one running total. Only after reading all 4 or 8 batches do we hand that clean, averaged total to **`Cosmic Optimizer v4`** to update the weights once.
+   - *Why it's awesome:* You get the **smooth, rock-solid learning quality of a huge batch** (`16K–32K` tokens per update) while using the **tiny VRAM of a small batch** (`2K` tokens at a time)!
+
+### 4.5 Non-Negotiable Verification Gate (Before Scaling to `1B–2B`)
+- **Strict Causality QA:** Every new kernel (MoE router, Cosmic Codebook, larger BPE `knowledge.rs`, BF16 workspace) must pass `past_diff == 0.00e+00` (zero future-token leakage).
+- **Honest `gpupc` Benchmarks:** Head-to-head comparison against `Cosmic v0.5` on the exact same `FineWeb-Edu` split measuring `val_BPC` (lower is better), `tok/s`, `chars/s`, peak VRAM, and checkpoint size on disk.

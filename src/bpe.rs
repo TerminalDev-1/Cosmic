@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 
+#[allow(dead_code)]
 pub const BPE_META_OFFSET: u16 = 8;
 pub const BPE_BYTE_BASE: u16 = 8;
 pub const BPE_MERGE_BASE: u16 = 264; // 8 + 256
@@ -18,9 +19,9 @@ pub struct BpeTokenizer {
 }
 
 impl BpeTokenizer {
-    /// Train a fast byte-level BPE tokenizer on a sample slice of text.
+    /// Train a fast byte-level BPE tokenizer on a sample slice of text (up to 8,192 vocab!).
     pub fn train(sample: &[u8], target_vocab: usize) -> Self {
-        let target_vocab = target_vocab.clamp(BPE_MERGE_BASE as usize, 2048);
+        let target_vocab = target_vocab.clamp(BPE_MERGE_BASE as usize, 8192);
         let num_merges = target_vocab - BPE_MERGE_BASE as usize;
 
         let mut id_to_bytes: Vec<Vec<u8>> = Vec::with_capacity(target_vocab);
@@ -32,8 +33,8 @@ impl BpeTokenizer {
             id_to_bytes.push(vec![b]);
         }
 
-        // Convert sample bytes into token IDs (capped at 150K bytes for ~1-2s training)
-        let cap = sample.len().min(150_000);
+        // Convert sample bytes into token IDs (capped at 250K bytes for rich 6K-8K merges)
+        let cap = sample.len().min(250_000);
         let mut seq: Vec<u16> = sample[..cap].iter().map(|&b| BPE_BYTE_BASE + b as u16).collect();
         let mut merges = Vec::with_capacity(num_merges);
         let mut merge_map = HashMap::with_capacity(num_merges * 2);

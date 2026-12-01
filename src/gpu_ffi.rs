@@ -1,5 +1,5 @@
 //! Rust FFI bindings to `cosmic_gpu.dll` (ZERO PyTorch, ZERO external crates!).
-//! Cosmic v0.4: Dynamic-scale Ultra-Low-VRAM Engine (10M -> 300M -> 1.0B on 8 GB!).
+//! Cosmic v0.6: Active-Brain Sparse Cosmic + Cosmic Optimizer v4 + Cosmic Codebook!
 
 #[cfg(feature = "gpu")]
 extern "C" {
@@ -11,16 +11,21 @@ extern "C" {
         d: i32,
         f: i32,
         kn_d: i32,
+        e: i32,
+        top_k: i32,
         out_vram_mb: *mut f64,
         out_opt_mb: *mut f64,
+        out_active_params: *mut u64,
     ) -> u64;
     pub fn cosmic_gpu_free();
     pub fn cosmic_gpu_causality_qa(out_past_diff: *mut f32, out_fut_diff: *mut f32);
-    pub fn cosmic_gpu_train_step(
+    pub fn cosmic_gpu_train_micro_step(
         h_idx: *const u16,
         h_tgt: *const u16,
         lr: f32,
         wd: f32,
+        micro_idx: i32,
+        accum_steps: i32,
         out_recalls: *mut i32,
         out_wipes: *mut i32,
     ) -> f32;
@@ -35,4 +40,11 @@ extern "C" {
     );
     pub fn cosmic_gpu_save_ckpt(path: *const std::os::raw::c_char) -> i32;
     pub fn cosmic_gpu_load_ckpt(path: *const std::os::raw::c_char) -> i32;
+    pub fn cosmic_gpu_export_codebook(
+        path: *const std::os::raw::c_char,
+        bits: i32,
+        out_rmse: *mut f64,
+        out_mb: *mut f64,
+    ) -> i32;
+    pub fn cosmic_gpu_load_codebook(path: *const std::os::raw::c_char) -> i32;
 }

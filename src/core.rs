@@ -608,6 +608,7 @@ impl CosmicModel {
         (past_diff, fut_diff)
     }
 
+    #[allow(dead_code)]
     pub fn generate(&self, prompt: &[u16], max_new: usize, temp: f32, seed: u64) -> Vec<u16> {
         let mut rng = Rng::new(seed);
         let v = self.cfg.vocab_size;

@@ -1,6 +1,6 @@
-//! Cosmic v0.5 — Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture.
-//! Supports 16-core CPU + Ultra-Low-VRAM Rust/CUDA GPU (10M -> 300M -> 1.0B on 8 GB!)
-//! with Pure-Rust 2048-vocab BPE tokenizer & native `.ccosmic` checkpoint save/resume!
+//! Cosmic v0.6 — Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture.
+//! Active-Brain Sparse MoE + Cosmic Optimizer v4 (Zero-VRAM Grad Accum)
+//! + Cosmic Codebook Compression + 6K–8K Pure-Rust BPE!
 
 mod bpe;
 mod core;
@@ -34,6 +34,7 @@ fn wsd_lr(frac: f32, max_lr: f32, min_lr: f32) -> f32 {
 }
 
 #[cfg(feature = "gpu")]
+#[allow(clippy::too_many_arguments)]
 fn run_gpu_mode(
     train_ids: &[u16],
     val_ids: &[u16],
@@ -45,9 +46,16 @@ fn run_gpu_mode(
     preset: &str,
     save_path: &str,
     resume_path: &str,
+    accum_steps: usize,
+    num_experts: usize,
+    top_k: usize,
+    export_cb_path: &str,
+    cb_bits: i32,
+    lr_override: Option<f32>,
+    infer_only: bool,
 ) {
     // Full 17-rung Cosmic Scaling Ladder: 1M -> 1B (all Tensor-Core-aligned multiples of 64!)
-    let (l, d, f, kn_d, b, t, max_lr, min_lr) = match preset {
+    let (l, d, f_base, kn_d, b, t, base_max_lr, base_min_lr) = match preset {
         "1m"   => ( 4usize,  128usize,  448usize,  64usize, 32usize, 1024usize, 3.0e-3f32, 1.0e-4f32),
         "5m"   => ( 5usize,  256usize,  960usize,  64usize, 24usize, 1024usize, 2.2e-3f32, 8.0e-5f32),
         "10m"  => ( 5usize,  384usize, 1408usize,  96usize, 16usize, 1024usize, 1.8e-3f32, 6.0e-5f32),
@@ -70,28 +78,45 @@ fn run_gpu_mode(
             other
         ),
     };
+    let e = num_experts.max(1);
+    let k = if e > 1 { top_k.clamp(1, e) } else { 1 };
+    // For Active-Brain Sparse MoE, each expert has F_exp = F_base / top_k (64-aligned)
+    // so ACTIVE compute per token matches the base preset while TOTAL brain scales by ~E / top_k!
+    let f = if e > 1 {
+        ((f_base / k).max(128) + 63) & !63
+    } else {
+        f_base
+    };
+    // Auto-scale LR down for Sparse MoE (by 1 / sqrt(E / K)) so 8E/Top-2 ~1B runs smoothly at 4e-4 instead of 8e-4!
+    let moe_lr_scale = if e > 1 { 1.0f32 / ((e as f32) / (k as f32)).sqrt() } else { 1.0f32 };
+    let max_lr = lr_override.unwrap_or(base_max_lr * moe_lr_scale);
+    let min_lr = (base_min_lr * moe_lr_scale).min(max_lr * 0.1);
+    let accum = accum_steps.max(1);
     let n = b * t;
     let tok_mode = if bpe.is_some() { format!("BPE-{} ({:.2} chars/tok)", vocab_size, chars_per_tok) } else { format!("RawChar-{}", vocab_size) };
+    let moe_tag = if e > 1 { format!("Sparse MoE {}E/Top-{}", e, k) } else { "Dense".to_string() };
 
     println!("=============================================================================");
-    println!("COSMIC v0.5 [{}] — THROUGHPUT MONSTER Rust + CUDA (ZERO PyTorch!)", preset.to_uppercase());
-    println!("  Tokenizer: {} | BF16-SR + V-Opt v3 (INT8) + 1-Layer Ckpt", tok_mode);
-    println!("  Shape: L={} | D={} | F={} | KN_D={} | Batch={}x{} ({} toks/step)", l, d, f, kn_d, b, t, n);
+    println!("COSMIC v0.6 [{} | {}] — Pure Rust + Native CUDA (ZERO PyTorch!)", preset.to_uppercase(), moe_tag);
+    println!("  Tokenizer: {} | Cosmic Optimizer v4 (INT8, Accum={}, LR={:.1e}->{:.1e}) + BF16 Workspace", tok_mode, accum, max_lr, min_lr);
+    println!("  Shape: L={} | D={} | F_exp={} | KN_D={} | Batch={}x{}x{} ({} eff toks/step)", l, d, f, kn_d, b, t, accum, n * accum);
     println!("=============================================================================");
 
     let mut vram_mb = 0.0f64;
     let mut opt_mb = 0.0f64;
+    let mut active_params = 0u64;
     let n_params = unsafe {
         gpu_ffi::cosmic_gpu_init(
             vocab_size as i32, b as i32, t as i32,
             l as i32, d as i32, f as i32, kn_d as i32,
-            &mut vram_mb, &mut opt_mb,
+            e as i32, k as i32,
+            &mut vram_mb, &mut opt_mb, &mut active_params,
         )
     };
     let opt_bpp = (opt_mb * 1024.0 * 1024.0) / (n_params as f64);
     println!(
-        "Exact Params: {} ({:.2}M) | V-Optimizer v3: {:.2} MB ({:.2} B/param!) | Total GPU VRAM: {:.1} MB ({:.2} GB)",
-        n_params, n_params as f64 / 1e6, opt_mb, opt_bpp, vram_mb, vram_mb / 1024.0
+        "Total Params: {} ({:.2}M) | Active/Tok: {:.2}M | Cosmic Opt v4: {:.2} MB ({:.2} B/p) | VRAM: {:.1} MB ({:.2} GB)",
+        n_params, n_params as f64 / 1e6, active_params as f64 / 1e6, opt_mb, opt_bpp, vram_mb, vram_mb / 1024.0
     );
 
     if !resume_path.is_empty() {
@@ -101,18 +126,49 @@ fn run_gpu_mode(
         println!("  [RESUMED] Loaded checkpoint {} @ step={}", resume_path, loaded_step);
     }
 
+    if infer_only {
+        println!("\n=== Live Inference Mode [{} | {}] ===", preset.to_uppercase(), moe_tag);
+        let prompts = vec![
+            "Photosynthesis is the biological process by which green plants ",
+            "In computer science, an operating system manages hardware resources by ",
+            "The history of ancient civilizations shows that rivers were important because ",
+            "Scientists discovered that the temperature of a star determines ",
+            "When building a bridge across a wide river, engineers must consider ",
+        ];
+        for (i, pr) in prompts.iter().enumerate() {
+            let p_ids = if let Some(bpe_tok) = bpe {
+                bpe_tok.encode(pr.as_bytes())
+            } else {
+                char_vocab.unwrap().encode(pr)
+            };
+            let max_new = if bpe.is_some() { 110usize } else { 240usize };
+            let mut out_buf = vec![0u16; p_ids.len() + max_new + 4];
+            unsafe {
+                gpu_ffi::cosmic_gpu_sample(p_ids.as_ptr(), p_ids.len() as i32, out_buf.as_mut_ptr(), max_new as i32, 0.55, 200 + i as u64);
+            }
+            let txt = if let Some(bpe_tok) = bpe {
+                bpe_tok.decode(&out_buf[..p_ids.len() + max_new])
+            } else {
+                out_buf[1..p_ids.len() + max_new].iter().map(|&id| char_vocab.unwrap().format_token(id)).collect()
+            };
+            println!("\n[Sample {}]\n{}", i + 1, txt);
+        }
+        unsafe { gpu_ffi::cosmic_gpu_free(); }
+        return;
+    }
+
     println!("\n=== 1. Strict Causality QA (Rust -> CUDA FFI) ===");
     let mut past_diff = 0.0f32;
     let mut fut_diff = 0.0f32;
     unsafe { gpu_ffi::cosmic_gpu_causality_qa(&mut past_diff, &mut fut_diff); }
     let qa_ok = past_diff == 0.0 && fut_diff > 1e-4;
     println!(
-        "  [{}] Cosmic v0.5 [{}] GPU: past_diff={:.2e}, future_diff={:.4}",
-        if qa_ok { "QA PASS" } else { "QA FAIL" }, preset, past_diff, fut_diff
+        "  [{}] Cosmic v0.6 [{} | {}] GPU: past_diff={:.2e}, future_diff={:.4}",
+        if qa_ok { "QA PASS" } else { "QA FAIL" }, preset, moe_tag, past_diff, fut_diff
     );
     assert!(qa_ok, "Strict causality QA FAILED!");
 
-    println!("\n=== 2. {:.0}s Live Training Sprint [{}] ===", budget_sec, preset.to_uppercase());
+    println!("\n=== 2. {:.0}s Live Training Sprint [{} | {}] ===", budget_sec, preset.to_uppercase(), moe_tag);
     let mut rng = Rng::new(2026);
     let max_tr = train_ids.len().saturating_sub(t + 2).max(1);
     let max_va = val_ids.len().saturating_sub(t + 2).max(1);
@@ -152,21 +208,27 @@ fn run_gpu_mode(
         let elapsed = t0.elapsed().as_secs_f64();
         let lr = wsd_lr((elapsed / budget_sec).min(1.0) as f32, max_lr, min_lr);
 
-        for bi in 0..b {
-            let s = rng.usize_range(max_tr);
-            h_idx[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s..s + t]);
-            h_tgt[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s + 1..s + t + 1]);
+        let mut tr_bpt_sum = 0.0f32;
+        for micro in 0..accum {
+            for bi in 0..b {
+                let s = rng.usize_range(max_tr);
+                h_idx[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s..s + t]);
+                h_tgt[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s + 1..s + t + 1]);
+            }
+            let mut rec = 0i32;
+            let mut wip = 0i32;
+            tr_bpt_sum += unsafe {
+                gpu_ffi::cosmic_gpu_train_micro_step(
+                    h_idx.as_ptr(), h_tgt.as_ptr(), lr, 0.02,
+                    micro as i32, accum as i32, &mut rec, &mut wip,
+                )
+            };
+            total_toks += n as u64;
+            total_recalls += rec as u64;
+            total_wipes += wip as u64;
         }
-
-        let mut rec = 0i32;
-        let mut wip = 0i32;
-        let tr_bpt = unsafe {
-            gpu_ffi::cosmic_gpu_train_step(h_idx.as_ptr(), h_tgt.as_ptr(), lr, 0.02, &mut rec, &mut wip)
-        };
+        let tr_bpt = tr_bpt_sum / (accum as f32);
         step += 1;
-        total_toks += n as u64;
-        total_recalls += rec as u64;
-        total_wipes += wip as u64;
 
         let el = t0.elapsed().as_secs_f64();
         if el >= next_log {
@@ -175,7 +237,7 @@ fn run_gpu_mode(
             let eval_b = if preset == "10m" { 8 } else { 3 };
             let vbpt = eval_gpu(eval_b, &mut h_idx, &mut h_tgt);
             println!(
-                "  [Cosmic v0.5 {}] t={:4.2}m | step={:4} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
+                "  [Cosmic v0.6 {}] t={:4.2}m | step={:4} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
                 preset, el / 60.0, step, tps, cps, tr_bpt as f64 / chars_per_tok, vbpt as f64 / chars_per_tok, total_recalls / 1_000, total_wipes
             );
             next_log += log_every;
@@ -189,8 +251,8 @@ fn run_gpu_mode(
     let avg_tps = (total_toks as f64) / total_sec;
     let avg_cps = avg_tps * chars_per_tok;
     println!(
-        "\n>>> [Cosmic v0.5 {}] DONE @ {:.2}m | {} steps | {:.2}M toks ({:.0} tok/s = {:.0} chars/s!) | FINAL val_BPC = {:.4} | VRAM = {:.1} MB ({:.2} GB)",
-        preset.to_uppercase(), total_sec / 60.0, step, total_toks as f64 / 1e6, avg_tps, avg_cps, final_bpc, vram_mb, vram_mb / 1024.0
+        "\n>>> [Cosmic v0.6 {} | {}] DONE @ {:.2}m | {} steps | {:.2}M toks ({:.0} tok/s = {:.0} chars/s!) | FINAL val_BPC = {:.4} | VRAM = {:.1} MB ({:.2} GB)",
+        preset.to_uppercase(), moe_tag, total_sec / 60.0, step, total_toks as f64 / 1e6, avg_tps, avg_cps, final_bpc, vram_mb, vram_mb / 1024.0
     );
 
     if !save_path.is_empty() {
@@ -198,11 +260,29 @@ fn run_gpu_mode(
         let rc = unsafe { gpu_ffi::cosmic_gpu_save_ckpt(cpath.as_ptr()) };
         assert!(rc == 0, "Failed to save checkpoint {} (code {})", save_path, rc);
         let sz_mb = fs::metadata(save_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
-        println!("  [SAVED] Native checkpoint {} ({:.1} MB, weights + V-Opt v3 state!)", save_path, sz_mb);
+        println!("  [SAVED] Native CSM6 checkpoint {} ({:.1} MB, weights + Cosmic Optimizer v4 state!)", save_path, sz_mb);
+    }
+
+    if !export_cb_path.is_empty() {
+        let cpath = CString::new(export_cb_path).expect("Invalid codebook export path");
+        let mut rmse = 0.0f64;
+        let mut cb_mb = 0.0f64;
+        let rc = unsafe { gpu_ffi::cosmic_gpu_export_codebook(cpath.as_ptr(), cb_bits, &mut rmse, &mut cb_mb) };
+        assert!(rc == 0, "Failed to export Cosmic Codebook {} (code {})", export_cb_path, rc);
+        let bf16_mb = (n_params as f64 * 2.0) / (1024.0 * 1024.0);
+        let ratio = bf16_mb / cb_mb.max(1e-6);
+        let rc_load = unsafe { gpu_ffi::cosmic_gpu_load_codebook(cpath.as_ptr()) };
+        assert!(rc_load == 0, "Failed to reload Cosmic Codebook {} (code {})", export_cb_path, rc_load);
+        let cb_bpt = eval_gpu(final_eval_b, &mut h_idx, &mut h_tgt);
+        let cb_bpc = cb_bpt as f64 / chars_per_tok;
+        println!(
+            "  [CODEBOOK {}-bit] Exported {} ({:.2} MB vs {:.2} MB BF16 = {:.2}x smaller!) | RMSE={:.5} | Post-Codebook val_BPC = {:.4} (delta={:+.4})",
+            cb_bits, export_cb_path, cb_mb, bf16_mb, ratio, rmse, cb_bpc, cb_bpc - final_bpc
+        );
     }
 
     if budget_sec >= 25.0 {
-        println!("\n=== 3. Cosmic v0.5 [{}] Live Unseen Completions ===", preset.to_uppercase());
+        println!("\n=== 3. Cosmic v0.6 [{} | {}] Live Unseen Completions ===", preset.to_uppercase(), moe_tag);
         let is_chat = if let Some(bpe_tok) = bpe {
             bpe_tok.decode(&train_ids[..train_ids.len().min(500)]).contains("User:")
         } else {
@@ -248,13 +328,21 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let gpu_flag = args.iter().any(|a| a == "--gpu");
     let bpe_flag = args.iter().any(|a| a == "--bpe");
+    let infer_flag = args.iter().any(|a| a == "--infer");
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
+    let mut export_cb_path = String::new();
+    let mut cb_bits = 4i32;
+    let mut bpe_vocab = 6144usize;
+    let mut accum_steps = 1usize;
+    let mut num_experts = 1usize;
+    let mut top_k = 2usize;
+    let mut lr_override: Option<f32> = None;
     let mut pos: Vec<&str> = Vec::new();
     let mut i = 1usize;
     while i < args.len() {
-        if args[i] == "--gpu" || args[i] == "--bpe" {
+        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();
@@ -264,6 +352,27 @@ fn main() {
             i += 2;
         } else if args[i] == "--resume" && i + 1 < args.len() {
             resume_path = args[i + 1].clone();
+            i += 2;
+        } else if args[i] == "--export-cb" && i + 1 < args.len() {
+            export_cb_path = args[i + 1].clone();
+            i += 2;
+        } else if args[i] == "--cb-bits" && i + 1 < args.len() {
+            cb_bits = args[i + 1].parse().unwrap_or(4);
+            i += 2;
+        } else if args[i] == "--vocab" && i + 1 < args.len() {
+            bpe_vocab = args[i + 1].parse().unwrap_or(6144);
+            i += 2;
+        } else if args[i] == "--accum" && i + 1 < args.len() {
+            accum_steps = args[i + 1].parse().unwrap_or(1);
+            i += 2;
+        } else if args[i] == "--experts" && i + 1 < args.len() {
+            num_experts = args[i + 1].parse().unwrap_or(1);
+            i += 2;
+        } else if args[i] == "--top-k" && i + 1 < args.len() {
+            top_k = args[i + 1].parse().unwrap_or(2);
+            i += 2;
+        } else if args[i] == "--lr" && i + 1 < args.len() {
+            lr_override = args[i + 1].parse().ok();
             i += 2;
         } else {
             pos.push(args[i].as_str());
@@ -286,13 +395,13 @@ fn main() {
     };
 
     if bpe_flag {
-        let bpe_cache = "cosmic_bpe_2048.cbpe";
+        let bpe_cache = format!("cosmic_bpe_{}.cbpe", bpe_vocab);
         let t_bpe = Instant::now();
-        let bpe_tok = if Path::new(bpe_cache).exists() {
-            BpeTokenizer::load(bpe_cache).expect("Failed to load cached BPE")
+        let bpe_tok = if Path::new(&bpe_cache).exists() {
+            BpeTokenizer::load(&bpe_cache).expect("Failed to load cached BPE")
         } else {
-            let tok = BpeTokenizer::train(train_text.as_bytes(), 2048);
-            let _ = tok.save(bpe_cache);
+            let tok = BpeTokenizer::train(train_text.as_bytes(), bpe_vocab);
+            let _ = tok.save(&bpe_cache);
             tok
         };
         let (train_ids, val_ids) = if let Some(ref vt) = val_text_opt {
@@ -309,7 +418,11 @@ fn main() {
         );
         #[cfg(feature = "gpu")]
         if gpu_flag {
-            run_gpu_mode(&train_ids, &val_ids, bpe_tok.vocab_size, chars_per_tok, Some(&bpe_tok), None, budget_sec, &preset, &save_path, &resume_path);
+            run_gpu_mode(
+                &train_ids, &val_ids, bpe_tok.vocab_size, chars_per_tok, Some(&bpe_tok), None,
+                budget_sec, &preset, &save_path, &resume_path,
+                accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
+            );
             return;
         }
         panic!("--bpe requires --gpu --features gpu");
@@ -332,7 +445,11 @@ fn main() {
 
     #[cfg(feature = "gpu")]
     if gpu_flag {
-        run_gpu_mode(&train_ids, &val_ids, vocab.vocab_size, 1.0, None, Some(&vocab), budget_sec, &preset, &save_path, &resume_path);
+        run_gpu_mode(
+            &train_ids, &val_ids, vocab.vocab_size, 1.0, None, Some(&vocab),
+            budget_sec, &preset, &save_path, &resume_path,
+            accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
+        );
         return;
     }
     if gpu_flag {
