@@ -1,5 +1,5 @@
 //! Rust FFI bindings to `cosmic_gpu.dll` (ZERO PyTorch, ZERO external crates!).
-//! Cosmic v0.6: Active-Brain Sparse Cosmic + Cosmic Optimizer v4 + Cosmic Codebook!
+//! Cosmic v0.6: Active-Brain Sparse Cosmic + Cosmic Optimizer v4 + Cosmic Compression!
 
 #[cfg(feature = "gpu")]
 extern "C" {

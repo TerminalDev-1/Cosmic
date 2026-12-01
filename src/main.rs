@@ -1,6 +1,6 @@
 //! Cosmic v0.6 — Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture.
 //! Active-Brain Sparse MoE + Cosmic Optimizer v4 (Zero-VRAM Grad Accum)
-//! + Cosmic Codebook Compression + 6K–8K Pure-Rust BPE!
+//! + Cosmic Compression + 6K–8K Pure-Rust BPE!
 
 mod bpe;
 mod core;
@@ -276,7 +276,7 @@ fn run_gpu_mode(
         let cb_bpt = eval_gpu(final_eval_b, &mut h_idx, &mut h_tgt);
         let cb_bpc = cb_bpt as f64 / chars_per_tok;
         println!(
-            "  [CODEBOOK {}-bit] Exported {} ({:.2} MB vs {:.2} MB BF16 = {:.2}x smaller!) | RMSE={:.5} | Post-Codebook val_BPC = {:.4} (delta={:+.4})",
+            "  [COSMIC COMPRESSION {}-bit] Exported {} ({:.2} MB vs {:.2} MB BF16 = {:.2}x smaller!) | RMSE={:.5} | Post-Compression val_BPC = {:.4} (delta={:+.4})",
             cb_bits, export_cb_path, cb_mb, bf16_mb, ratio, rmse, cb_bpc, cb_bpc - final_bpc
         );
     }

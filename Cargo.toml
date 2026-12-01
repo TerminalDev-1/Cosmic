@@ -4,7 +4,7 @@ version = "0.6.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/TerminalDev-1/Cosmic"
-description = "Cosmic v0.6 — Pure-Rust, zero-PyTorch, zero-attention streaming architecture with Active-Brain Sparse MoE, Cosmic Optimizer v4, and Cosmic Codebook."
+description = "Cosmic v0.6 — Pure-Rust, zero-PyTorch, zero-attention streaming architecture with Active-Brain Sparse MoE, Cosmic Optimizer v4, and Cosmic Compression."
 
 [features]
 default = []

@@ -2,7 +2,7 @@
 
 **Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture (`v0.1` → `v0.6`)**
 
-> **A `53.43M`-parameter Transformer uses `4.95 GB` of VRAM. Cosmic trains `1,023,512,576` (`1.024B`) parameters from scratch in `4.86 GB` of VRAM — and `Cosmic v0.6` trains a `980.63M` (~`1B`) Active-Brain Sparse MoE (`8E/Top-2`) `1.68×` faster in `4.78 GB` VRAM, compressing down to `350.70 MB` (`5.33×` smaller) with Cosmic Codebook!**
+> **A `53.43M`-parameter Transformer uses `4.95 GB` of VRAM. Cosmic trains `1,023,512,576` (`1.024B`) parameters from scratch in `4.86 GB` of VRAM — and `Cosmic v0.6` trains a `980.63M` (~`1B`) Active-Brain Sparse MoE (`8E/Top-2`) `1.68×` faster in `4.78 GB` VRAM, compressing down to `350.70 MB` (`5.33×` smaller) with Cosmic Compression!**
 >
 > **19.16× more parameters in LESS total VRAM** — on a single 8 GB RTX 4060 Ti, with ZERO PyTorch, ZERO external Rust crates, ZERO CPU offload, and ZERO `Q × K^T` self-attention.
 
@@ -13,7 +13,7 @@
 | **`Cosmic v0.6 [1B Sparse MoE]`** | **`980.63M` (`320M` active/tok)** | **Pure Rust + Native CUDA + `Cosmic Opt v4` + `8E/Top-2` MoE** | **`4.78 GB` (`1.68×` faster!)** |
 
 - **Pretrained Checkpoints on Hugging Face:**
-  - `v0.6` ~1B Sparse MoE Preview + `350.70 MB` 2-bit Cosmic Codebook: [`VoidOSS/Cosmic-v0.6-1B-MoE-Preview`](https://huggingface.co/VoidOSS/Cosmic-v0.6-1B-MoE-Preview)
+  - `v0.6` ~1B Sparse MoE Preview + `350.70 MB` 2-bit Cosmic Compression: [`VoidOSS/Cosmic-v0.6-1B-MoE-Preview`](https://huggingface.co/VoidOSS/Cosmic-v0.6-1B-MoE-Preview)
   - `v0.5` 50M Dense FineWeb-Edu: [`VoidOSS/Cosmic-v0.5-50M-FineWebEdu`](https://huggingface.co/VoidOSS/Cosmic-v0.5-50M-FineWebEdu)
 - **License:** Apache 2.0 — Copyright 2026 Talmeez Ahmad ([`LICENSE`](LICENSE))
 - **Community & Conduct:** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)

@@ -76,12 +76,12 @@
   - For every token, a tiny learned router picks only the **top 2 specialists** and leaves the other 6 asleep.
 - **Result:** You get a **`1.5B–2B` total brain** sitting in `gpupc`'s 8 GB VRAM, *but* every token only runs the math of a **`~300M` model** — training **`4×–5×` faster** while holding `2B` worth of real knowledge.
 
-### 4.3 `Cosmic Optimizer v4` + Cosmic Codebook Compression
+### 4.3 `Cosmic Optimizer v4` + **Cosmic Compression** *(formerly "Cosmic Codebook")*
 - **Optimizer Rename & Upgrade:** Rename `V-Optimizer v3` → **`Cosmic Optimizer v4`** across Rust, CUDA, logs, and bump the `.ccosmic` checkpoint header from `CSM5` → `CSM6`.
-- **Cosmic Codebook (Our Own Alternative to 1-Bit / Ternary):**
-  - **What it is (plain English):** Instead of forcing every weight into rigid `-1 / +1` (1-bit) or `-1 / 0 / +1` (Ternary), `Cosmic Optimizer v4` groups weights into **blocks of 64** and gives each block its own **tiny custom palette of values** (for example, a 4-bit palette = 16 custom numbers, or a 2-bit palette = 4 custom numbers picked specifically for those 64 weights).
+- **Cosmic Compression (Our Own Alternative to 1-Bit / Ternary):**
+  - **What it is (plain English):** Instead of forcing every weight into rigid `-1 / +1` (1-bit) or `-1 / 0 / +1` (Ternary), **Cosmic Compression** groups weights into **blocks of 64** and gives each block its own **tiny custom palette of values** (for example, a 4-bit palette = 16 custom numbers, or a 2-bit palette = 4 custom numbers picked specifically for those 64 weights).
   - **Everyday analogy:** It's like saving an image with a custom 16-color palette for each small tile instead of forcing the whole image into harsh black-and-white.
-  - **Result:** Shrinks saved checkpoints by **`4×–8×`** (`~250–500 MB` for a 1B model) while preserving the smooth precision Cosmic's streaming memory needs.
+  - **Result:** Shrinks saved checkpoints by **`2×–5.33×`** (`350.70 MB` for our ~1B model vs `1,870 MB` BF16!) while preserving the smooth precision Cosmic's streaming memory needs. *(Renamed from "Cosmic Codebook" → **"Cosmic Compression"** in `v0.6.0` for clarity.)*
 
 ### 4.4 Pure-Speed `gpupc` Engine Overhaul (Direction 3)
 Three concrete upgrades in `src/bpe.rs` and `cuda/cosmic_gpu.cu` that multiply real training speed on `gpupc`:
