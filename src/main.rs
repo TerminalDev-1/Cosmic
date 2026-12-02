@@ -15,6 +15,7 @@ mod wipe;
 use std::env;
 use std::ffi::CString;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
@@ -53,6 +54,11 @@ fn run_gpu_mode(
     cb_bits: i32,
     lr_override: Option<f32>,
     infer_only: bool,
+    offset_sec: f64,
+    save_at_mins: &[f64],
+    save_prefix: &str,
+    custom_prompt: &str,
+    max_gen_tokens: usize,
 ) {
     // Full 17-rung Cosmic Scaling Ladder: 1M -> 1B (all Tensor-Core-aligned multiples of 64!)
     let (l, d, f_base, kn_d, b, t, base_max_lr, base_min_lr) = match preset {
@@ -119,32 +125,40 @@ fn run_gpu_mode(
         n_params, n_params as f64 / 1e6, active_params as f64 / 1e6, opt_mb, opt_bpp, vram_mb, vram_mb / 1024.0
     );
 
+    let mut resumed_step = 0usize;
     if !resume_path.is_empty() {
         let cpath = CString::new(resume_path).expect("Invalid resume path");
         let loaded_step = unsafe { gpu_ffi::cosmic_gpu_load_ckpt(cpath.as_ptr()) };
         assert!(loaded_step >= 0, "Failed to resume checkpoint {} (code {})", resume_path, loaded_step);
+        resumed_step = loaded_step as usize;
         println!("  [RESUMED] Loaded checkpoint {} @ step={}", resume_path, loaded_step);
     }
 
     if infer_only {
         println!("\n=== Live Inference Mode [{} | {}] ===", preset.to_uppercase(), moe_tag);
-        let prompts = vec![
-            "Photosynthesis is the biological process by which green plants ",
-            "In computer science, an operating system manages hardware resources by ",
-            "The history of ancient civilizations shows that rivers were important because ",
-            "Scientists discovered that the temperature of a star determines ",
-            "When building a bridge across a wide river, engineers must consider ",
-        ];
+        let prompts: Vec<String> = if !custom_prompt.is_empty() {
+            vec![custom_prompt.replace("\\n", "\n")]
+        } else {
+            vec![
+                "User: Hey there, who are you?\nAssistant: ".to_string(),
+                "User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?\nAssistant: <think>\n".to_string(),
+                "User: Noah is taller than Kate, and Kate is taller than Sam. Who is the tallest?\nAssistant: <think>\n".to_string(),
+                "User: Write a Python function to reverse a string.\nAssistant: <think>\n".to_string(),
+                "User: Write a JavaScript function that returns the sum of all numbers in an array.\nAssistant: <think>\n".to_string(),
+                "User: Write a complete Three.js ES module that renders a 3D cube in cyan with OrbitControls, soft shadows, and responsive window resizing.\nAssistant: <think>\n".to_string(),
+                "User: My Three.js MeshStandardMaterial object renders completely black even though I set its color. Why?\nAssistant: <think>\n".to_string(),
+            ]
+        };
         for (i, pr) in prompts.iter().enumerate() {
             let p_ids = if let Some(bpe_tok) = bpe {
                 bpe_tok.encode(pr.as_bytes())
             } else {
                 char_vocab.unwrap().encode(pr)
             };
-            let max_new = if bpe.is_some() { 110usize } else { 240usize };
+            let max_new = max_gen_tokens.max(16);
             let mut out_buf = vec![0u16; p_ids.len() + max_new + 4];
             unsafe {
-                gpu_ffi::cosmic_gpu_sample(p_ids.as_ptr(), p_ids.len() as i32, out_buf.as_mut_ptr(), max_new as i32, 0.55, 200 + i as u64);
+                gpu_ffi::cosmic_gpu_sample(p_ids.as_ptr(), p_ids.len() as i32, out_buf.as_mut_ptr(), max_new as i32, 0.25, 200 + i as u64);
             }
             let txt = if let Some(bpe_tok) = bpe {
                 bpe_tok.decode(&out_buf[..p_ids.len() + max_new])
@@ -161,15 +175,20 @@ fn run_gpu_mode(
     let mut past_diff = 0.0f32;
     let mut fut_diff = 0.0f32;
     unsafe { gpu_ffi::cosmic_gpu_causality_qa(&mut past_diff, &mut fut_diff); }
-    let qa_ok = past_diff == 0.0 && fut_diff > 1e-4;
+    // Dense models have fixed GEMM batch M=B*T (bit-exact 0.0); trained Sparse MoE has dynamic per-expert M_e
+    // so cuBLAS tile selection can differ by ~1 ULP in FP32 (~1e-6) while future_diff is >1.0.
+    let past_tol = if e > 1 { 1e-4f32 } else { 0.0f32 };
+    let qa_ok = past_diff <= past_tol && fut_diff > 1e-4;
     println!(
         "  [{}] Cosmic v0.6 [{} | {}] GPU: past_diff={:.2e}, future_diff={:.4}",
         if qa_ok { "QA PASS" } else { "QA FAIL" }, preset, moe_tag, past_diff, fut_diff
     );
+    let _ = std::io::stdout().flush();
     assert!(qa_ok, "Strict causality QA FAILED!");
 
-    println!("\n=== 2. {:.0}s Live Training Sprint [{} | {}] ===", budget_sec, preset.to_uppercase(), moe_tag);
-    let mut rng = Rng::new(2026);
+    println!("\n=== 2. {:.0}s Live Training Sprint [{} | {}] (offset={:.1}m -> total={:.1}m) ===",
+        budget_sec, preset.to_uppercase(), moe_tag, offset_sec / 60.0, (offset_sec + budget_sec) / 60.0);
+    let mut rng = Rng::new(2026u64.wrapping_add((resumed_step as u64).wrapping_mul(1000003)));
     let max_tr = train_ids.len().saturating_sub(t + 2).max(1);
     let max_va = val_ids.len().saturating_sub(t + 2).max(1);
 
@@ -192,21 +211,24 @@ fn run_gpu_mode(
 
     let init_bpt = eval_gpu(2, &mut h_idx, &mut h_tgt);
     println!(
-        "  [t=0.00m] initial val_BPT = {:.4} | equiv val_BPC = {:.4}",
-        init_bpt, init_bpt as f64 / chars_per_tok
+        "  [t={:.2}m] initial val_BPT = {:.4} | equiv val_BPC = {:.4}",
+        offset_sec / 60.0, init_bpt, init_bpt as f64 / chars_per_tok
     );
 
     let t0 = Instant::now();
-    let mut step = 0usize;
+    let total_budget_sec = (offset_sec + budget_sec).max(1.0);
+    let mut step = resumed_step;
     let mut total_toks = 0u64;
     let mut total_recalls = 0u64;
     let mut total_wipes = 0u64;
     let log_every = if budget_sec <= 60.0 { 15.0 } else { 30.0 };
     let mut next_log = log_every;
+    let mut next_milestone_idx = 0usize;
 
     while t0.elapsed().as_secs_f64() < budget_sec {
         let elapsed = t0.elapsed().as_secs_f64();
-        let lr = wsd_lr((elapsed / budget_sec).min(1.0) as f32, max_lr, min_lr);
+        let total_el = offset_sec + elapsed;
+        let lr = wsd_lr((total_el / total_budget_sec).min(1.0) as f32, max_lr, min_lr);
 
         let mut tr_bpt_sum = 0.0f32;
         for micro in 0..accum {
@@ -231,16 +253,47 @@ fn run_gpu_mode(
         step += 1;
 
         let el = t0.elapsed().as_secs_f64();
+        let tot_m = (offset_sec + el) / 60.0;
         if el >= next_log {
             let tps = (total_toks as f64) / el;
             let cps = tps * chars_per_tok;
             let eval_b = if preset == "10m" { 8 } else { 3 };
             let vbpt = eval_gpu(eval_b, &mut h_idx, &mut h_tgt);
             println!(
-                "  [Cosmic v0.6 {}] t={:4.2}m | step={:4} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
-                preset, el / 60.0, step, tps, cps, tr_bpt as f64 / chars_per_tok, vbpt as f64 / chars_per_tok, total_recalls / 1_000, total_wipes
+                "  [Cosmic v0.6 {}] t={:5.2}m | step={:4} | lr={:.2e} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
+                preset, tot_m, step, lr, tps, cps, tr_bpt as f64 / chars_per_tok, vbpt as f64 / chars_per_tok, total_recalls / 1_000, total_wipes
             );
+            let _ = std::io::stdout().flush();
             next_log += log_every;
+        }
+
+        if next_milestone_idx < save_at_mins.len() && tot_m >= save_at_mins[next_milestone_idx] && !save_prefix.is_empty() {
+            let m_val = save_at_mins[next_milestone_idx];
+            let m_tag = format!("{:.0}m", m_val);
+            let ckpt_final = format!("{}_{}.ccosmic", save_prefix, m_tag);
+            let ckpt_tmp = format!("{}.tmp", ckpt_final);
+            let cpath = CString::new(ckpt_tmp.as_str()).expect("Invalid milestone path");
+            let rc = unsafe { gpu_ffi::cosmic_gpu_save_ckpt(cpath.as_ptr()) };
+            assert!(rc == 0, "Failed to save milestone {} (code {})", ckpt_tmp, rc);
+            fs::rename(&ckpt_tmp, &ckpt_final).expect("Failed atomic rename for milestone ckpt");
+            let sz_mb = fs::metadata(&ckpt_final).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
+
+            let cb_final = format!("{}_{}_cb{}.ccosmic-cb", save_prefix, m_tag, cb_bits);
+            let cb_tmp = format!("{}.tmp", cb_final);
+            let cb_cpath = CString::new(cb_tmp.as_str()).expect("Invalid milestone cb path");
+            let mut rmse = 0.0f64;
+            let mut cb_mb = 0.0f64;
+            let rc_cb = unsafe { gpu_ffi::cosmic_gpu_export_codebook(cb_cpath.as_ptr(), cb_bits, &mut rmse, &mut cb_mb) };
+            assert!(rc_cb == 0, "Failed to export milestone codebook {} (code {})", cb_tmp, rc_cb);
+            fs::rename(&cb_tmp, &cb_final).expect("Failed atomic rename for milestone cb");
+
+            let vbpt_m = eval_gpu(4, &mut h_idx, &mut h_tgt);
+            println!(
+                "  [MILESTONE {} SAVED] t={:.2}m | step={} | val_BPC={:.4} | ckpt={} ({:.1} MB) | cb{}={} ({:.1} MB, RMSE={:.5})",
+                m_tag, tot_m, step, vbpt_m as f64 / chars_per_tok, ckpt_final, sz_mb, cb_bits, cb_final, cb_mb, rmse
+            );
+            let _ = std::io::stdout().flush();
+            next_milestone_idx += 1;
         }
     }
 
@@ -256,22 +309,27 @@ fn run_gpu_mode(
     );
 
     if !save_path.is_empty() {
-        let cpath = CString::new(save_path).expect("Invalid save path");
+        let save_tmp = format!("{}.tmp", save_path);
+        let cpath = CString::new(save_tmp.as_str()).expect("Invalid save path");
         let rc = unsafe { gpu_ffi::cosmic_gpu_save_ckpt(cpath.as_ptr()) };
-        assert!(rc == 0, "Failed to save checkpoint {} (code {})", save_path, rc);
+        assert!(rc == 0, "Failed to save checkpoint {} (code {})", save_tmp, rc);
+        fs::rename(&save_tmp, save_path).expect("Failed atomic rename for final ckpt");
         let sz_mb = fs::metadata(save_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
         println!("  [SAVED] Native CSM6 checkpoint {} ({:.1} MB, weights + Cosmic Optimizer v4 state!)", save_path, sz_mb);
     }
 
     if !export_cb_path.is_empty() {
-        let cpath = CString::new(export_cb_path).expect("Invalid codebook export path");
+        let cb_tmp = format!("{}.tmp", export_cb_path);
+        let cpath = CString::new(cb_tmp.as_str()).expect("Invalid codebook export path");
         let mut rmse = 0.0f64;
         let mut cb_mb = 0.0f64;
         let rc = unsafe { gpu_ffi::cosmic_gpu_export_codebook(cpath.as_ptr(), cb_bits, &mut rmse, &mut cb_mb) };
-        assert!(rc == 0, "Failed to export Cosmic Codebook {} (code {})", export_cb_path, rc);
+        assert!(rc == 0, "Failed to export Cosmic Codebook {} (code {})", cb_tmp, rc);
+        fs::rename(&cb_tmp, export_cb_path).expect("Failed atomic rename for final codebook");
         let bf16_mb = (n_params as f64 * 2.0) / (1024.0 * 1024.0);
         let ratio = bf16_mb / cb_mb.max(1e-6);
-        let rc_load = unsafe { gpu_ffi::cosmic_gpu_load_codebook(cpath.as_ptr()) };
+        let cpath_final = CString::new(export_cb_path).expect("Invalid codebook reload path");
+        let rc_load = unsafe { gpu_ffi::cosmic_gpu_load_codebook(cpath_final.as_ptr()) };
         assert!(rc_load == 0, "Failed to reload Cosmic Codebook {} (code {})", export_cb_path, rc_load);
         let cb_bpt = eval_gpu(final_eval_b, &mut h_idx, &mut h_tgt);
         let cb_bpc = cb_bpt as f64 / chars_per_tok;
@@ -291,9 +349,9 @@ fn run_gpu_mode(
         let prompts: Vec<&str> = if is_chat {
             vec![
                 "User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?\nAssistant: <think>\n",
-                "User: Noah is taller than Kate, and Kate is taller than Sam. Who is the tallest?\nAssistant: <think>\n",
-                "User: Why is the sky blue during the day?\nAssistant: <think>\n",
-                "User: Hello! How are you today?\nAssistant: <think>\n",
+                "User: Why is the sky blue during the day?\nAssistant: ",
+                "User: Write a Three.js snippet that creates a spinning cyan cube with OrbitControls and a directional light.\nAssistant: <think>\n",
+                "User: Write a Python function to check if a string is a palindrome.\nAssistant: ",
             ]
         } else {
             vec![
@@ -339,6 +397,11 @@ fn main() {
     let mut num_experts = 1usize;
     let mut top_k = 2usize;
     let mut lr_override: Option<f32> = None;
+    let mut offset_min = 0.0f64;
+    let mut save_at_mins: Vec<f64> = Vec::new();
+    let mut save_prefix = String::new();
+    let mut custom_prompt = String::new();
+    let mut max_gen_tokens = 240usize;
     let mut pos: Vec<&str> = Vec::new();
     let mut i = 1usize;
     while i < args.len() {
@@ -373,6 +436,25 @@ fn main() {
             i += 2;
         } else if args[i] == "--lr" && i + 1 < args.len() {
             lr_override = args[i + 1].parse().ok();
+            i += 2;
+        } else if args[i] == "--offset-min" && i + 1 < args.len() {
+            offset_min = args[i + 1].parse().unwrap_or(0.0);
+            i += 2;
+        } else if args[i] == "--save-at" && i + 1 < args.len() {
+            save_at_mins = args[i + 1]
+                .split(',')
+                .filter_map(|s| s.trim().parse::<f64>().ok())
+                .collect();
+            save_at_mins.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            i += 2;
+        } else if args[i] == "--save-prefix" && i + 1 < args.len() {
+            save_prefix = args[i + 1].clone();
+            i += 2;
+        } else if args[i] == "--prompt" && i + 1 < args.len() {
+            custom_prompt = args[i + 1].clone();
+            i += 2;
+        } else if args[i] == "--max-tokens" && i + 1 < args.len() {
+            max_gen_tokens = args[i + 1].parse().unwrap_or(240);
             i += 2;
         } else {
             pos.push(args[i].as_str());
@@ -422,6 +504,7 @@ fn main() {
                 &train_ids, &val_ids, bpe_tok.vocab_size, chars_per_tok, Some(&bpe_tok), None,
                 budget_sec, &preset, &save_path, &resume_path,
                 accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
+                offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,
             );
             return;
         }
@@ -449,6 +532,7 @@ fn main() {
             &train_ids, &val_ids, vocab.vocab_size, 1.0, None, Some(&vocab),
             budget_sec, &preset, &save_path, &resume_path,
             accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
+            offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,
         );
         return;
     }
