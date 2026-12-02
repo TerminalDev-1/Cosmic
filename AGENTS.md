@@ -20,10 +20,10 @@
    - **Rust + Native CUDA FFI (on `gpupc`):** `./build_cosmic_gpu.bat` followed by `cargo run --release --features gpu -- --preset <1m..1b> --bpe`.
 
 3. **Resuming Checkpoints & Staged Training (Mandatory Preference):**
-   - **Never run one long monolithic training run.** Whenever Talmeez asks to resume or continue training from any specific checkpoint (e.g., `cosmic_v06_1b_omni_140m.ccosmic`), always break it into **short, step-by-step stages (typically `25–30` minutes per stage)** with stepped-down learning rates, atomic checkpoint saves, replay mixing, and 60-second ETA updates.
+   - **Never run one long monolithic training run.** Whenever Talmeez asks to resume or continue training from a specific checkpoint (or the latest active checkpoint for the current version — `v0.6`, `v0.7`, `v0.8`, etc.; **never** downgrade to an older version!), always break it into **short, step-by-step stages (typically `25–30` minutes per stage)** with stepped-down learning rates, atomic checkpoint saves, replay mixing, and 60-second ETA updates.
    - **Pure From-Scratch Only (No Distillation):** Do **not** use external LLM distillation unless Talmeez explicitly asks for it.
-   - **Active `gpupc` Workspace (`C:\Users\User\smol_exp\cosmic`):**
-     - Latest `1B` checkpoint: `cosmic_v06_1b_omni_140m.ccosmic` (`step=2348`, `val_BPC=0.6348`) & 4-bit `cosmic_v06_1b_omni_140m_cb4.ccosmic-cb` (`0.6372 BPC`).
+   - **Active `gpupc` Workspace (`C:\Users\User\smol_exp\cosmic`, current as of `v0.6` — update whenever `v0.7+` lands):**
+     - Latest `v0.6` `1B` checkpoint: `cosmic_v06_1b_omni_140m.ccosmic` (`step=2348`, `val_BPC=0.6348`) & 4-bit `cosmic_v06_1b_omni_140m_cb4.ccosmic-cb` (`0.6372 BPC`).
      - Tokenizer: `cosmic_bpe_6144.cbpe` (Omni BPE-6144).
      - Curated Replay-Mixed Corpus: `..\data\cosmic_omni_v2_train.txt` / `..\data\cosmic_omni_v2_val.txt`.
      - Always launch persistent remote runs via detached Windows Scheduled Tasks (`Register-ScheduledTask` with `-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`) so SSH disconnects never terminate training.
