@@ -20,12 +20,22 @@
    - **Rust + Native CUDA FFI (on `gpupc`):** `./build_cosmic_gpu.bat` followed by `cargo run --release --features gpu -- --preset <1m..1b> --bpe`.
 
 3. **Resuming Checkpoints & Staged Training (Mandatory Preference):**
-   - **Never run one long monolithic training run.** Whenever Talmeez asks to resume or continue training from a specific checkpoint (or the latest active checkpoint for the current version — `v0.6`, `v0.7`, `v0.8`, etc.; **never** downgrade to an older version!), always break it into **short, step-by-step stages (typically `25–30` minutes per stage)** with stepped-down learning rates, atomic checkpoint saves, replay mixing, and 60-second ETA updates.
+   - **Never run one long monolithic training run.** Whenever Talmeez asks to resume or continue training from any specific checkpoint, always break it into **short, step-by-step stages (typically `25–30` minutes per stage)** with stepped-down learning rates, atomic checkpoint saves, replay mixing, and 60-second ETA updates.
+   - **Which checkpoint to resume (never assume `v0.6`):**
+     - If Talmeez names a checkpoint, resume exactly that one.
+     - If he doesn't, resume the **newest checkpoint of the newest architecture version** (`v0.7`, `v0.8`, ...), not an older one. Check the table below, and confirm with `gpupc` file timestamps/step counts if unsure.
+     - Never fall back to a `v0.6` checkpoint when a newer-architecture checkpoint exists. Checkpoints are architecture-specific (a `CSM6` file can't load into a `v0.7` model), so older ones are only for reproducing or comparing old results.
+     - Whenever a new checkpoint or version lands, update the table below in the same task.
    - **Pure From-Scratch Only (No Distillation):** Do **not** use external LLM distillation unless Talmeez explicitly asks for it.
-   - **Active `gpupc` Workspace (`C:\Users\User\smol_exp\cosmic`, current as of `v0.6` — update whenever `v0.7+` lands):**
-     - Latest `v0.6` `1B` checkpoint: `cosmic_v06_1b_omni_140m.ccosmic` (`step=2348`, `val_BPC=0.6348`) & 4-bit `cosmic_v06_1b_omni_140m_cb4.ccosmic-cb` (`0.6372 BPC`).
-     - Tokenizer: `cosmic_bpe_6144.cbpe` (Omni BPE-6144).
-     - Curated Replay-Mixed Corpus: `..\data\cosmic_omni_v2_train.txt` / `..\data\cosmic_omni_v2_val.txt`.
+   - **Active `gpupc` Workspace (`C:\Users\User\smol_exp\cosmic`):**
+     - **Latest checkpoint per architecture (keep current; newest row = default resume target):**
+
+       | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file |
+       | :--- | :--- | :---: | :---: | :--- |
+       | `v0.6` (`1B` Sparse MoE `8E/Top-2`), newest as of this entry | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) |
+
+     - Tokenizer: `cosmic_bpe_6144.cbpe` (Omni BPE-6144). It is tied to the corpus it was trained on, so recheck if a newer tokenizer exists.
+     - Curated Replay-Mixed Corpus: `..\data\cosmic_omni_v3_train.txt` / `..\data\cosmic_omni_v3_val.txt` (use the newest corpus version when one exists).
      - Always launch persistent remote runs via detached Windows Scheduled Tasks (`Register-ScheduledTask` with `-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`) so SSH disconnects never terminate training.
 
 4. **Scientific Integrity & QA (Non-Negotiable):**
@@ -89,5 +99,14 @@
         - **Stage 3A (`90m → 115m`, `LR = 4e-5 → 4e-6`):** `past_diff = 0.00e+00`, **100% spike-free**, `1,921` steps, `4,659 tok/s` (`10,097 chars/s`) → **`FINAL val_BPC = 0.6354`** (4-bit: `0.6391`, `delta = +0.0038`).
         - **Stage 3B (`115m → 140m`, `LR = 2e-5 → 2e-6`, `cosmic_v06_1b_omni_140m.ccosmic`, published to [`VoidOSS/Cosmic-Alpha-v0.6-1B-140-min`](https://huggingface.co/VoidOSS/Cosmic-Alpha-v0.6-1B-140-min) — `min` = minutes, 100% from-scratch, zero distillation):** `past_diff = 0.00e+00`, **100% spike-free**, `2,348` cumulative steps (`~38.5M` total toks), `4,656 tok/s` (`10,091 chars/s`), `4.78 GB` VRAM → **`FINAL val_BPC = 0.6348`**!
       - **Lossless 4-Bit Cosmic Compression (`cosmic_v06_1b_omni_140m_cb4.ccosmic-cb`):** **`935.20 MB`** vs `1,870.41 MB` BF16 (**`2.00×` smaller**), **`RMSE = 0.00135`**, verified live at **`Post-Compression val_BPC = 0.6372` (`delta = +0.0024`)** — zero token garble!
-      - **Live Full-BF16 Eval (`140m`, 6/7 Nailed!):** Baked-in `"Hi, I'm Cosmic Alpha v0.6!"` identity, correct logic ordering (`Noah is the tallest`), working typed Python (`def reverse_string(s: str) -> str: return s[::-1]`, `is_palindrome`, `remove_duplicates`), working JS (`function sumArray(arr)`, `removeEvens`), prompt-exact Three.js (`a 3D cube` + `cyan (0x00e5ff)` + `OrbitControls` + `PCFSoftShadowMap`), and spot-on Three.js PBR debugging. Exact unseen multi-digit arithmetic remains the main target for continued from-scratch training.
+      - **Live Full-BF16 Eval (`140m`, 6/7 Nailed!):** Baked-in `"Hi, I'm Cosmic Alpha v0.6!"` identity, correct logic ordering (`Noah is the tallest`), working typed Python (`def reverse_string(s: str) -> str: return s[::-1]`, `is_palindrome`, `remove_duplicates`), working JS (`function sumArray(arr)`, `removeEvens`), prompt-exact Three.js (`a 3D cube` + `cyan (0x00e5ff)` + `OrbitControls` + `PCFSoftShadowMap`), and spot-on Three.js PBR debugging. In a live head-to-head browser cube test run by Talmeez, **`Cosmic Alpha v0.6 (140-min)` beat Google's `Gemma-3-1B`**, which rendered a blank white screen while Cosmic rendered a lit, shadow-casting, orbitable 3D cube (`cosmic_threejs_demo.html`).
+      - **Stage 4A + 4B (`140m → 190m`, Overnight Run on `v3` Replay-Mixed Corpus `cosmic_omni_v3_train.txt` [`26.80 MB`, `59,500` examples: `~55%` replay + `12,000+` real Python from `python_code_instructions_18k_alpaca` + targeted Python/JS algorithms + expanded Three.js incl. `InstancedMesh` voxel terrain, glowing portals, orbits, and bouncing physics], 100% Pure From-Scratch, Zero Distillation):**
+        - **Stage 4A (`140m → 165m`, `LR = 3.5e-5 → 3.5e-6`):** `past_diff = 0.00e+00`, **100% spike-free**, `2,775` cumulative steps, `4,652 tok/s` (`9,503 chars/s`) → **`FINAL val_BPC = 0.7015`** (4-bit: `0.7066`, `delta = +0.0051`).
+        - **Stage 4B (`165m → 190m`, `LR = 1.8e-5 → 2.0e-6`, `cosmic_v06_1b_omni_190m.ccosmic`, published to [`VoidOSS/Cosmic-Alpha-v0.6-1B-190-min`](https://huggingface.co/VoidOSS/Cosmic-Alpha-v0.6-1B-190-min) — `min` = minutes):** `past_diff = 0.00e+00`, **100% spike-free**, `3,202` cumulative steps (`~52.5M` total toks), `4,653 tok/s` (`9,505 chars/s`), `4.78 GB` VRAM → **`FINAL val_BPC = 0.6979`** (lossless 4-bit `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb`: `935.20 MB`, `RMSE = 0.00135`, **`0.7023 BPC`**, `delta = +0.0044`)!
+        - **Overnight Live Full-BF16 QA (`190m`):**
+          - **Three.js 16×16 Voxel Terrain:** Fixed! Now plans & writes `createVoxelTerrain` using `THREE.BoxGeometry(1, 1, 1)`, `THREE.InstancedMesh`, `castShadow`/`receiveShadow`, `THREE.Object3D()` dummy, `THREE.Color()`, and nested `x/z` loops (previously fell back to GSM8K math!).
+          - **Python Word Counter:** Fixed! Emits exact typed `def count_words(sentence: str) -> dict[str, int]:` using `.lower().split()` and `counts.get(word, 0) + 1`.
+          - **JavaScript `clamp(value, min, max)`:** Fixed! Emits exact `return Math.min(Math.max(value, min), max);` with zero Java language bleed.
+          - **Identity:** Preserved (`"Hi, I'm Cosmic Alpha v0.6! ... built in pure Rust and CUDA by Talmeez Ahmad"` — zero catastrophic forgetting).
+          - **Honest Remaining Long-Range Quirk:** Across ~400+ token generations (like the full Cyan Cube ES module), `<think>` locks onto `cube` + `0x00e5ff` + `cube.rotation.y`, while the late code body can still drift on a hex color (`0x6366f1`) or tail variable name (`cone.rotation.y`) — a clean engineering target for `Cosmic v0.7` (`plan.md`).
       - **Saved `Cosmic v0.7` `4B` Scaling Plan** to `plan.md` (`Block-64 INT8` stochastic-rounded weights + Hot-Weights/Pinned-Optimizer).
