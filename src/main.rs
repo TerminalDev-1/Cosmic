@@ -36,8 +36,9 @@ fn wsd_lr(frac: f32, max_lr: f32, min_lr: f32) -> f32 {
 
 #[cfg(feature = "gpu")]
 fn parse_sft_examples(text: &str, bpe: &BpeTokenizer, max_seq: usize) -> Vec<(usize, Vec<u16>)> {
+    let norm = text.replace("\r\n", "\n");
     let mut out = Vec::new();
-    for raw in text.split("\n\nUser: ") {
+    for raw in norm.split("\n\nUser: ") {
         let trimmed = raw.trim();
         if trimmed.is_empty() { continue; }
         let full_str = if trimmed.starts_with("User: ") {
@@ -292,7 +293,7 @@ fn run_gpu_mode(
     };
     if use_sft {
         println!(
-            "  [SFT MODE] Example-aligned t=0 state reset + Assistant-only masked CE loss ({} train / {} val examples)",
+            "  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss ({} train / {} val examples)",
             sft_train.len(), sft_val.len()
         );
     }
@@ -487,7 +488,7 @@ fn main() {
     let infer_flag = args.iter().any(|a| a == "--infer");
     let int8_w_flag = args.iter().any(|a| a == "--int8-weights");
     let pinned_opt_flag = args.iter().any(|a| a == "--pinned-opt");
-    let sft_flag = args.iter().any(|a| a == "--sft");
+    let sft_flag = args.iter().any(|a| a == "--sft" || a == "--aligned");
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -506,7 +507,7 @@ fn main() {
     let mut pos: Vec<&str> = Vec::new();
     let mut i = 1usize;
     while i < args.len() {
-        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" {
+        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" || args[i] == "--aligned" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();
