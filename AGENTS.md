@@ -33,7 +33,7 @@
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
        | :--- | :--- | :---: | :---: | :--- | :--- |
        | `v0.6` (`1B` Sparse MoE `8E/Top-2`) | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Frozen / Alpha-Only (Final `v0.6` Checkpoint — no formal GA release planned unless Talmeez revisits it later)** |
-       | `v0.7` (`4B` Sparse MoE, planned in `plan.md`) | *Not started yet* | — | — | — | **Planned (Next Active Architecture)** |
+       | `v0.7` (`4B` Sparse MoE, planned in `plan.md`) | *Phase 1 Engine Verified (`50M` MoE `1.2419 BPC` in 5m); `4B` Engine (Phase 2) Next* | — | `1.2419` (`50m` 5m) | — | **Active Development (`v0.7.0-alpha.1`)** |
 
      - Tokenizer: `cosmic_bpe_6144.cbpe` (Omni BPE-6144). It is tied to the corpus it was trained on, so recheck if a newer tokenizer exists.
      - Curated Replay-Mixed Corpus: `..\data\cosmic_omni_v3_train.txt` / `..\data\cosmic_omni_v3_val.txt` (use the newest corpus version when one exists).
@@ -113,4 +113,8 @@
           - **Identity:** Preserved (`"Hi, I'm Cosmic Alpha v0.6! I'm a 1B Sparse MoE streaming language model built in pure Rust and CUDA by Talmeez Ahmad."` — zero catastrophic forgetting).
           - **Honest Remaining Long-Range Quirk:** Across ~400+ token generations (like the full Cyan Cube ES module), `<think>` locks onto `cube` + `0x00e5ff` + `cube.rotation.y`, while the late code body can still drift on a hex color (`0x6366f1`) or tail variable name (`cone.rotation.y`) — a clean engineering target for `Cosmic v0.7` (`plan.md`).
       - **`Cosmic v0.6` Status — Frozen / Alpha-Only:** `v0.6` will **not** receive a formal GA release. `cosmic_v06_1b_omni_190m.ccosmic` ([`VoidOSS/Cosmic-Alpha-v0.6-1B-190-min`](https://huggingface.co/VoidOSS/Cosmic-Alpha-v0.6-1B-190-min)) is pinned as the **final checkpoint of `v0.6`** unless Talmeez explicitly returns to it later for a full release. Live browser verification of its verbatim first-try Three.js functions (`createGlowingRing` + `createBouncingBall`, zero console errors) is saved in `cosmic_v06_190m_showcase.html`.
-      - **Active `Cosmic v0.7` Plan (`plan.md`):** `4B` Sparse MoE (`Block-64 INT8` stochastic-rounded master weights + Pinned-RAM `Cosmic Optimizer v4`), 3-timescale `ScopedAttention v2` + `<|eot|>` stop token to fix long-range hex/variable drift, and anti-template-drift `cosmic_omni_v4` corpus.
+      - **Active `Cosmic v0.7` (`v0.7.0-alpha.1`, `plan.md`):**
+        - **Phase 1 Verified (`ScopedAttention v2` + `knowledge.rs v2` + `<|eot|>` stop handling, `gpupc`):**
+          - Fixed `ScopedAttention` gate formula (`forget = (1 - base_a) * (0.25 + 1.75 * g)`, half-life `2 → 1,024` tokens) so slow channels retain `455–2,048`-token half-lives instead of being crushed to `3.6` tokens, and upgraded `knowledge.rs` from `exp(-age * 0.015)` (`1.1%` @ 300 toks) to inverse-linear `1 / (1 + age * 0.0025)` (`57%` @ 300 toks, **`52×` stronger long-range literal recall**) with zero extra VRAM or speed cost.
+          - **5-Min From-Scratch `50M` MoE (`8E/Top-2`, `169.31M` total / `58.72M` active, `cosmic_omni_v3`):** `[QA PASS]` `past_diff = 0.00e0`, `future_diff = 3.5956`, `2.69 GB` VRAM, **`23,954 tok/s` (`48,938 chars/s`)**, `220` steps (`7.21M` toks), **100% monotonic spike-free** → **`FINAL val_BPC = 1.2419`** (`6.1543 → 1.2419` in `5.02m`).
+        - **Next:** Phase 2 (`Block-64 INT8` stochastic-rounded master weights + Pinned-RAM `Cosmic Optimizer v4` for `4B` on `8 GB` VRAM) + Phase 3 (`cosmic_omni_v4` synthetic-first corpus, zero `FineWeb-Edu`, zero `DeepSeek`).

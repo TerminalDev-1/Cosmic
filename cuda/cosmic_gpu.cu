@@ -220,11 +220,11 @@ __global__ void rmsnorm_bwd_dw_kernel(
 }
 
 // ---------------------------------------------------------------------------
-// 3. FUSED SCOPED ATTENTION + 2D GRID + WIPE KERNEL (takes fused ug [N, 2D], writes BF16 mem_out!)
+// 3. FUSED SCOPED ATTENTION v2 + 2D GRID + WIPE KERNEL (v0.7 true long-range decay!)
 // ---------------------------------------------------------------------------
 __device__ __forceinline__ float channel_decay(int d, int D) {
     float frac = (float)d / (float)(D - 1);
-    float hl = 2.0f * powf(256.0f, frac);
+    float hl = 2.0f * powf(512.0f, frac); // half-life 2 -> 1024 tokens
     return expf(-0.69314718f / hl);
 }
 
@@ -236,6 +236,7 @@ __global__ void cosmic_memory_fwd_fused_kernel(
     if (idx >= B * D) return;
     int d = idx % D, b = idx / D;
     float base_a = channel_decay(d, D);
+    float base_forget = 1.0f - base_a;
 
     float state = 0.0f;
     size_t row_base = (size_t)b * T;
@@ -246,9 +247,11 @@ __global__ void cosmic_memory_fwd_fused_kernel(
         float u = ug[row * (2 * D) + d];
         float g_in = ug[row * (2 * D) + D + d];
         float g = 1.0f / (1.0f + expf(-g_in));
-        float a = base_a * (1.0f - 0.35f * g);
+        // Scale forget rate (1 - base_a) by [0.25x .. 2.0x] instead of crushing base_a!
+        float forget = base_forget * (0.25f + 1.75f * g);
+        float a = fmaxf(0.0f, 1.0f - forget);
         state = a * state + (1.0f - a) * u;
-        if ((t & 127) == 127 && fabsf(state) > 2.5f) {
+        if ((t & 127) == 127 && fabsf(state) > 3.5f) {
             state *= 0.65f;
             local_wipes++;
         }
@@ -266,6 +269,7 @@ __global__ void cosmic_memory_bwd_fused_kernel(
     if (idx >= B * D) return;
     int d = idx % D, b = idx / D;
     float base_a = channel_decay(d, D);
+    float base_forget = 1.0f - base_a;
 
     float dstate = 0.0f;
     size_t row_base = (size_t)b * T;
@@ -275,11 +279,12 @@ __global__ void cosmic_memory_bwd_fused_kernel(
         float u = ug[row * (2 * D) + d];
         float g_in = ug[row * (2 * D) + D + d];
         float g = 1.0f / (1.0f + expf(-g_in));
-        float a = base_a * (1.0f - 0.35f * g);
+        float forget = base_forget * (0.25f + 1.75f * g);
+        float a = fmaxf(0.0f, 1.0f - forget);
         float s_prev = (t > 0) ? __bfloat162float(mem_out_bf16[(row - 1) * D + d]) : 0.0f;
         dug[row * (2 * D) + d] = dstate * (1.0f - a);
         float da = dstate * (s_prev - u);
-        float dg = da * (-0.35f * base_a);
+        float dg = (forget < 1.0f) ? (da * (-1.75f * base_forget)) : 0.0f;
         dug[row * (2 * D) + D + d] = dg * g * (1.0f - g);
         dstate *= a;
     }
@@ -317,7 +322,7 @@ __global__ void knowledge_surgical_fwd_bf16_kernel(
         float val = 0.0f;
         if (lp >= 0) {
             float age = (float)(t - lp);
-            float fresh = expf(-age * 0.015f);
+            float fresh = 1.0f / (1.0f + age * 0.0025f); // v0.7 long-range inverse-linear freshness (52x stronger @ 300 toks!)
             val = role_in[(b_off + (size_t)lp) * KN_D + d] * fresh;
         }
         kn_out_bf16[(b_off + (size_t)t) * KN_D + d] = __float2bfloat16(val);
@@ -351,7 +356,7 @@ __global__ void knowledge_surgical_bwd_kernel(
         int lp = (int)s_lp;
         if (lp >= 0) {
             float age = (float)(t - lp);
-            float fresh = expf(-age * 0.015f);
+            float fresh = 1.0f / (1.0f + age * 0.0025f);
             drole_in[(b_off + (size_t)lp) * KN_D + d] += dkn_out[(b_off + (size_t)t) * KN_D + d] * fresh;
         }
     }

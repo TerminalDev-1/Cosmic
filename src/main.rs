@@ -1,4 +1,4 @@
-//! Cosmic v0.6 — Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture.
+//! Cosmic v0.7 — Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture.
 //! Active-Brain Sparse MoE + Cosmic Optimizer v4 (Zero-VRAM Grad Accum)
 //! + Cosmic Compression + 6K–8K Pure-Rust BPE!
 
@@ -103,7 +103,7 @@ fn run_gpu_mode(
     let moe_tag = if e > 1 { format!("Sparse MoE {}E/Top-{}", e, k) } else { "Dense".to_string() };
 
     println!("=============================================================================");
-    println!("COSMIC v0.6 [{} | {}] — Pure Rust + Native CUDA (ZERO PyTorch!)", preset.to_uppercase(), moe_tag);
+    println!("COSMIC v0.7 [{} | {}] — Pure Rust + Native CUDA (ZERO PyTorch!)", preset.to_uppercase(), moe_tag);
     println!("  Tokenizer: {} | Cosmic Optimizer v4 (INT8, Accum={}, LR={:.1e}->{:.1e}) + BF16 Workspace", tok_mode, accum, max_lr, min_lr);
     println!("  Shape: L={} | D={} | F_exp={} | KN_D={} | Batch={}x{}x{} ({} eff toks/step)", l, d, f, kn_d, b, t, accum, n * accum);
     println!("=============================================================================");
@@ -165,7 +165,12 @@ fn run_gpu_mode(
             } else {
                 out_buf[1..p_ids.len() + max_new].iter().map(|&id| char_vocab.unwrap().format_token(id)).collect()
             };
-            println!("\n[Sample {}]\n{}", i + 1, txt);
+            let clean_txt = if let Some(pos) = txt.find("<|eot|>") {
+                &txt[..pos]
+            } else {
+                &txt
+            };
+            println!("\n[Sample {}]\n{}", i + 1, clean_txt);
         }
         unsafe { gpu_ffi::cosmic_gpu_free(); }
         return;
@@ -180,7 +185,7 @@ fn run_gpu_mode(
     let past_tol = if e > 1 { 1e-4f32 } else { 0.0f32 };
     let qa_ok = past_diff <= past_tol && fut_diff > 1e-4;
     println!(
-        "  [{}] Cosmic v0.6 [{} | {}] GPU: past_diff={:.2e}, future_diff={:.4}",
+        "  [{}] Cosmic v0.7 [{} | {}] GPU: past_diff={:.2e}, future_diff={:.4}",
         if qa_ok { "QA PASS" } else { "QA FAIL" }, preset, moe_tag, past_diff, fut_diff
     );
     let _ = std::io::stdout().flush();
@@ -260,7 +265,7 @@ fn run_gpu_mode(
             let eval_b = if preset == "10m" { 8 } else { 3 };
             let vbpt = eval_gpu(eval_b, &mut h_idx, &mut h_tgt);
             println!(
-                "  [Cosmic v0.6 {}] t={:5.2}m | step={:4} | lr={:.2e} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
+                "  [Cosmic v0.7 {}] t={:5.2}m | step={:4} | lr={:.2e} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
                 preset, tot_m, step, lr, tps, cps, tr_bpt as f64 / chars_per_tok, vbpt as f64 / chars_per_tok, total_recalls / 1_000, total_wipes
             );
             let _ = std::io::stdout().flush();
@@ -304,7 +309,7 @@ fn run_gpu_mode(
     let avg_tps = (total_toks as f64) / total_sec;
     let avg_cps = avg_tps * chars_per_tok;
     println!(
-        "\n>>> [Cosmic v0.6 {} | {}] DONE @ {:.2}m | {} steps | {:.2}M toks ({:.0} tok/s = {:.0} chars/s!) | FINAL val_BPC = {:.4} | VRAM = {:.1} MB ({:.2} GB)",
+        "\n>>> [Cosmic v0.7 {} | {}] DONE @ {:.2}m | {} steps | {:.2}M toks ({:.0} tok/s = {:.0} chars/s!) | FINAL val_BPC = {:.4} | VRAM = {:.1} MB ({:.2} GB)",
         preset.to_uppercase(), moe_tag, total_sec / 60.0, step, total_toks as f64 / 1e6, avg_tps, avg_cps, final_bpc, vram_mb, vram_mb / 1024.0
     );
 
@@ -340,7 +345,7 @@ fn run_gpu_mode(
     }
 
     if budget_sec >= 25.0 {
-        println!("\n=== 3. Cosmic v0.6 [{} | {}] Live Unseen Completions ===", preset.to_uppercase(), moe_tag);
+        println!("\n=== 3. Cosmic v0.7 [{} | {}] Live Unseen Completions ===", preset.to_uppercase(), moe_tag);
         let is_chat = if let Some(bpe_tok) = bpe {
             bpe_tok.decode(&train_ids[..train_ids.len().min(500)]).contains("User:")
         } else {
@@ -376,7 +381,12 @@ fn run_gpu_mode(
             } else {
                 out_buf[1..p_ids.len() + max_new].iter().map(|&id| char_vocab.unwrap().format_token(id)).collect()
             };
-            println!("\n[Sample {}]\n{}", i + 1, txt);
+            let clean_txt = if let Some(pos) = txt.find("<|eot|>") {
+                &txt[..pos]
+            } else {
+                &txt
+            };
+            println!("\n[Sample {}]\n{}", i + 1, clean_txt);
         }
     }
     unsafe { gpu_ffi::cosmic_gpu_free(); }

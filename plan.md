@@ -77,8 +77,9 @@ Standard PyTorch (`BF16` weights + `FP32` AdamW) requires **`~64 GB` VRAM** for 
    - Implement stochastic-rounded Block-64 `INT8` expert weights + pinned-RAM optimizer streaming (`Option 1`).
    - **Mandatory Parity Gate:** Prove `Block-64 INT8` master weights match `BF16` master weights within **`±0.02 BPC`** on a 5-minute `50M` MoE ablation before scaling to `4B`.
    - **Zero WDDM Spillover Check:** Confirm steady `4B` VRAM `< 6.5 GB` (`Option 1`) or `< 4.0 GB` (`Option 2`) via `nvidia-smi` under sustained training.
-3. **Phase 3 — Anti-Template-Drift Corpus (`cosmic_omni_v4`, 100% Pure From-Scratch):**
-   - Build a high-diversity replay-mixed corpus (zero external LLM distillation) with varied paraphrased prompts for Three.js, Python, JS, reasoning, and English + clean `<|eot|>` boundaries.
+3. **Phase 3 — Anti-Template-Drift Synthetic Corpus (`cosmic_omni_v4`):**
+   - **Data Policy (Locked by Talmeez):** **Strongly synthetic-first** (high-diversity programmatic & verified synthetic generators across Three.js, Python, JS, reasoning, math, and broad general knowledge). **ZERO `FineWeb-Edu`**, and **ZERO `DeepSeek` data** (unless explicitly needed and approved).
+   - Directly fixes the paraphrase drift we saw in the browser test ("orbiting moon" → bouncing ball) by generating **5–8× prompt-phrasing diversity**, parameterized problem spaces (varying colors, geometries, algorithms, edge cases, and multi-step reasoning), and clean `<|eot|>` turn boundaries.
 4. **Phase 4 — Staged `4B` Training & Real Release QA Gate:**
    - Train strictly in **short `25–30` minute stages** with stepped-down LRs, atomic checkpoints, replay mixing, and 60-second ETA updates.
    - Before declaring a formal `v0.7` release, pass:
