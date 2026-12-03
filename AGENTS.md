@@ -33,7 +33,7 @@
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
        | :--- | :--- | :---: | :---: | :--- | :--- |
        | `v0.6` (`1B` Sparse MoE `8E/Top-2`) | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Frozen / Alpha-Only (Final `v0.6` Checkpoint — no formal GA release planned unless Talmeez revisits it later)** |
-       | `v0.7` (`4B` Sparse MoE `24E/Top-2`, `plan.md`) | *Phases 1–3 Verified (`4.13B` LIVE + `cosmic_omni_v4` `29.11M` toks ready); Phase 4 (Staged `4.13B` Training) Next* | — | `4.3502` (`4B` 60s) | — | **Active Development (`v0.7.0-alpha.1`)** |
+       | `v0.7` (`4.13B` Sparse MoE `24E/Top-2`, `plan.md`) | `cosmic_v07_4b_omni_25m.ccosmic` | `185` | `1.8667` (`v4`) | `cosmic_v07_4b_omni_25m_cb4.ccosmic-cb` (`1.8726`) | **Active Training (`v0.7.0-alpha.1`, Stage 1 Complete)** |
 
      - Tokenizer: `cosmic_bpe_6144.cbpe` (`v0.7` `cosmic_omni_v4` BPE-6144, `2.01 chars/tok`; old `v0.6` tokenizer backed up as `cosmic_v06_bpe_6144.cbpe`).
      - Curated Synthetic-First Corpus: `..\data\cosmic_omni_v4_train.txt` (`55.71 MB`, `95,205` examples, `29.11M` toks) / `..\data\cosmic_omni_v4_val.txt` (`2.24 MB`, `3,866` examples, `1.20M` toks) — ZERO `FineWeb-Edu`, ZERO `DeepSeek`, every turn ending with `<|eot|>`.
@@ -126,4 +126,6 @@
         - **Phase 3 Verified (`cosmic_omni_v4` Synthetic-First Corpus + Fresh `v0.7` `BPE-6144` Tokenizer, `build_cosmic_omni_v4.py`):**
           - **Corpus (`55.71 MB` train / `2.24 MB` val; ZERO `FineWeb-Edu`, ZERO `DeepSeek`, every turn ending with `<|eot|>`):** `95,205` train examples (`29.11M` toks, `2.01 chars/tok`) = `20,000` parametric floor-safe Three.js (12 archetypes × 10+ phrasings × 18 colors), `18,000` compiled/verified Python & JS algorithms, `22,000` exact math/logic/code-tracing, `4,000` `Cosmic v0.7` identity & broad knowledge, + `31,205` clean replay from `v3` (with `v0.6` identity lines stripped).
           - **Tokenizer & Smoke QA:** Backed up `v0.6` tokenizer as `cosmic_v06_bpe_6144.cbpe`, trained fresh `cosmic_bpe_6144.cbpe` in `2.39s`, passed `[QA PASS] past_diff=0.00e0` on `10M` Dense (`6.3623 → 2.7497 BPC` in `10s`).
-        - **Next:** Phase 4 — Staged `25–30` minute **`4.13B` Sparse MoE (`24E/Top-2`)** training runs from scratch on `cosmic_omni_v4` with atomic `CSM7` checkpoints, stepped-down LRs, and 60-second ETA updates.
+        - **Phase 4 — Staged `4.13B` Training (`cosmic_omni_v4`, Zero `FineWeb-Edu`, Zero `DeepSeek`, Zero Distillation):**
+          - **Stage 1 (`0m → 25m`, `LR = 1.7e-4 → 5.8e-6`, `cosmic_v07_4b_omni_25m.ccosmic`):** `[QA PASS] past_diff = 0.00e0`, **100% spike-free**, `5.23 GB` active / `5.78 GB` peak VRAM, `91–100%` GPU utilization (`56–69 °C`), `185` steps (`1.52M` toks), `15m` milestone (`2.3577 BPC`) → **`25m` FINAL `val_BPC = 1.8667`** (from `6.4203` init!). Resumable `CSM7` checkpoint: `8,408.3 MB` (`8.21 GB`); **lossless 4-bit Cosmic Compression** (`cosmic_v07_4b_omni_25m_cb4.ccosmic-cb`, `3,941.27 MB` = `3.85 GB`, `RMSE = 0.00126`) verified live at **`Post-Compression val_BPC = 1.8726` (`delta = +0.0059`)**!
+        - **Next:** Stage 2 (`25m → 50m`, resuming `cosmic_v07_4b_omni_25m.ccosmic` for another 25-minute stage once Talmeez gives the go-ahead).
