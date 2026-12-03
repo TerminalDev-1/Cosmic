@@ -166,14 +166,32 @@ fn run_gpu_mode(
                 char_vocab.unwrap().encode(pr)
             };
             let max_new = max_gen_tokens.max(16);
-            let mut out_buf = vec![0u16; p_ids.len() + max_new + 4];
-            unsafe {
-                gpu_ffi::cosmic_gpu_sample(p_ids.as_ptr(), p_ids.len() as i32, out_buf.as_mut_ptr(), max_new as i32, 0.25, 200 + i as u64);
+            // Generate in short chunks and stop as soon as `<|eot|>` appears (it is
+            // multi-token under BPE, so the CUDA sampler can't detect it itself).
+            const CHUNK: usize = 32;
+            const CTX: usize = 511; // sampler keeps at most T-1 prompt tokens
+            let mut seq: Vec<u16> = p_ids.clone();
+            let mut generated = 0usize;
+            let mut chunk_idx = 0u64;
+            while generated < max_new {
+                let n = CHUNK.min(max_new - generated);
+                let start = seq.len().saturating_sub(CTX);
+                let ctx = &seq[start..];
+                let mut out_buf = vec![0u16; ctx.len() + n + 4];
+                unsafe {
+                    gpu_ffi::cosmic_gpu_sample(ctx.as_ptr(), ctx.len() as i32, out_buf.as_mut_ptr(), n as i32, 0.25, 200 + i as u64 * 1000 + chunk_idx);
+                }
+                seq.extend_from_slice(&out_buf[ctx.len()..ctx.len() + n]);
+                generated += n;
+                chunk_idx += 1;
+                if let Some(bpe_tok) = bpe {
+                    if bpe_tok.decode(&seq[p_ids.len()..]).contains("<|eot|>") { break; }
+                }
             }
             let txt = if let Some(bpe_tok) = bpe {
-                bpe_tok.decode(&out_buf[..p_ids.len() + max_new])
+                bpe_tok.decode(&seq)
             } else {
-                out_buf[1..p_ids.len() + max_new].iter().map(|&id| char_vocab.unwrap().format_token(id)).collect()
+                seq[1..].iter().map(|&id| char_vocab.unwrap().format_token(id)).collect()
             };
             let clean_txt = if let Some(pos) = txt.find("<|eot|>") {
                 &txt[..pos]

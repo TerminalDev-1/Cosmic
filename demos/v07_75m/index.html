@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cosmic v0.7 (75m) — live generated code</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b0f17; color: #e2e8f0; font: 14px system-ui, sans-serif; overflow: hidden; }
+    #info { position: fixed; top: 12px; left: 12px; max-width: 460px; padding: 10px 12px; background: rgba(15,23,42,.85); border: 1px solid #334155; border-radius: 8px; line-height: 1.45; }
+    #info b { color: #a5b4fc; }
+    #status { margin-top: 6px; font-family: ui-monospace, monospace; font-size: 12px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="info">
+    <b>Cosmic v0.7 4.13B — 75m checkpoint, Sample 6</b><br>
+    <code>createPendulum(scene, length)</code> imported verbatim from
+    <code>sample6_pendulum.js</code> (unedited model output).
+    The host harness below only adds camera, renderer, lights, floor and OrbitControls.
+    <div id="status">loading…</div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { createPendulum } from './sample6_pendulum.js';
+
+    const status = document.getElementById('status');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f17);
+
+    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(6, 5, 9);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 2.5, 0);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 0.8));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    sun.position.set(5, 10, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(30, 30),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // --- model-generated code runs here ---
+    const update = createPendulum(scene);
+    status.textContent = `createPendulum() OK — returned ${typeof update}`;
+    window.__cosmic = { scene, update };
+
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      update(clock.getElapsedTime());
+      controls.update();
+      renderer.render(scene, camera);
+    });
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
