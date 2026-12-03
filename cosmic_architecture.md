@@ -121,7 +121,7 @@ Three concrete upgrades in `src/bpe.rs` and `cuda/cosmic_gpu.cu` that multiply r
   - `v0.7` spans log-spaced half-lives from **`2 → 1,024` tokens** and scales only the *forget rate* `(1 - base_a)` by `[0.25× .. 2.0×]`, preserving true **`455 → 2,048`-token half-lives** on slow channels (exact analytical backward gradients, zero extra VRAM or speed cost).
 - **`knowledge.rs v2` (Inverse-Linear Freshness):**
   - Replaced `v0.6`'s steep exponential cliff `exp(-age * 0.015)` (`1.1%` signal left at 300 tokens) with smooth inverse-linear decay **`1 / (1 + age * 0.0025)`** → **`57%` signal at 300 tokens (`52×` stronger recall of `<think>` hex codes, variable names, and function signatures!)**.
-- **Clean `<|eot|>` End-of-Turn Handling:** Inference stops cleanly at `<|eot|>` instead of hallucinating a fake next `User:` turn.
+- **Clean `<|eot|>` End-of-Turn Handling:** Inference output is cut at `<|eot|>` instead of hallucinating a fake next `User:` turn, and (since the `75m` QA patch, §5.4) generation itself also stops there.
 
 ### 5.3 Pinned-RAM `Cosmic Optimizer v4` & `CSM7` Checkpoint Format
 - All **`4.13B`** weights stay **100% resident on the GPU** (`4.14 GB` total for Hybrid `BF16` Trunk + `INT8-SR` Experts).
@@ -132,3 +132,13 @@ Three concrete upgrades in `src/bpe.rs` and `cuda/cosmic_gpu.cu` that multiply r
   - **GPU Utilization & Thermals:** **`99%` GPU utilization**, **`70.8 °C`**, **`145.35 W`**
   - **60s From-Scratch Sprint:** `1,152 tok/s` (`2,354 chars/s`), `val_BPC: 6.3360 → 4.3502`
 - **Checkpoints (`CSM7`):** Magic `0x43534D37` saves the `BF16` trunk + `Block-64 INT8` experts + `Cosmic Optimizer v4` state, and seamlessly exports **4-bit (lossless, `~2.0 GB`)** or **2-bit (`~1.4 GB`)** Cosmic Compression deployment files.
+
+### 5.4 Early-Stop `--infer` Sampling at `<|eot|>` (`src/main.rs`, `75m` QA Patch)
+- **The problem:** `cosmic_gpu_sample` (`cuda/cosmic_gpu.cu`) has no state cache. Every new token re-runs a full forward pass over the last `T = 512` tokens, and the loop always ran for the full `--max-tokens`. `<|eot|>` is not a single token under `BPE-6144` (it splits into several pieces), so the CUDA loop can't see it. The Rust side only cut the decoded text at `<|eot|>` *after* all tokens were sampled. At `--max-tokens 700` on the `4.13B` model that cost **~3.5 minutes per prompt**, even when the answer finished in 50 tokens.
+- **The fix (Rust only, zero CUDA changes, zero model changes):** the `--infer` path in `src/main.rs` now calls `cosmic_gpu_sample` in **32-token chunks**:
+  1. Feed the last `≤ 511` tokens of the running sequence as the prompt (the sampler keeps at most `T − 1` prompt tokens, so this matches its own sliding window).
+  2. Append the 32 new tokens to the running sequence.
+  3. Decode only the generated part and **stop as soon as it contains `<|eot|>`**, or when `--max-tokens` is reached.
+  - Each chunk gets its own deterministic seed (`200 + prompt_idx × 1000 + chunk_idx`), and sampling temperature stays at `0.25`.
+- **Result (`75m` checkpoint, 7 default prompts, `--max-tokens 600`):** all 7 completions finished in **~4 minutes total** (vs. ~3.5 minutes *per prompt* before), with code samples no longer truncated mid-function.
+- **Scope:** only the standalone `--infer` mode changed. The end-of-training sample block still uses the old single-call path.

@@ -12,6 +12,14 @@
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :--- |
 | **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, `knowledge.rs v2`, `<\|eot\|>` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_75m.ccosmic` (`8.21 GB`, `CSM7`) | `557` | `cosmic_omni_v4` (`0.5566`) | `cosmic_v07_4b_omni_75m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.5631`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 3 Complete — 75m; 50m published to [`VoidOSS/Cosmic-v0.7-4B-50-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-50-min))** |
 
+### Handoff Note — Next Up: Stage 4 (for Gemini 4 Neon)
+
+> **When Gemini 4 Neon comes back, its job is to train `Cosmic v0.7` Stage 4.**
+> - **Resume from:** `cosmic_v07_4b_omni_75m.ccosmic` on `gpupc` (`C:\Users\User\smol_exp\cosmic`, step `557`, val_BPC `0.5566`). Never resume `50m` or any `v0.6` file.
+> - **Stage 4 = `75m → 100m`:** one 25-minute stage, `--offset-min 75`, LR stepped down below Stage 3's `3.5e-5`, saving `cosmic_v07_4b_omni_100m.ccosmic` + `cosmic_v07_4b_omni_100m_cb4.ccosmic-cb`, launched as a detached Scheduled Task, with 60-second ETA updates (see `AGENTS.md` → *Resuming Checkpoints & Staged Training*). Copy `run_v07_4b_s3.bat` on `gpupc` as the template.
+> - **Main thing to fix:** prompt adherence. At `75m` the code it writes is valid and runs, but it answers the wrong prompt (cube prompt → pendulum, JS prompt → Python `transpose`, tallest → `Kate`).
+> - **If confused about where the model stands or what "working" looks like, go to [`demos/v07_75m/`](demos/v07_75m/) first:** `samples_raw.txt` (the exact 7 live completions from `75m`), `sample6_pendulum.js` + `index.html` (verbatim generated Three.js running in the browser, zero console errors), and `sample4_transpose.py`. Rerun the same `--infer` tests on the new checkpoint and compare against these.
+
 ---
 
 ## Frozen / Alpha-Only Models (`Cosmic v0.6`)
