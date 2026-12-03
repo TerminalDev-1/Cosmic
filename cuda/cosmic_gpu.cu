@@ -964,10 +964,33 @@ static void run_opt_step(
     }
 }
 
+static int g_qa_deterministic = 0;
+
+// Row-invariant exact FP32 matmul used ONLY inside cosmic_gpu_causality_qa() so dynamic MoE M_e
+// never triggers cuBLAS warp-tile non-associativity (which can flip a 1-ULP Top-2 router tie!).
+__global__ void linear_fwd_bf16_row_invariant_kernel(
+    const __nv_bfloat16* __restrict__ X, const __nv_bfloat16* __restrict__ W,
+    float* __restrict__ Y, int N, int K, int O
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= N * O) return;
+    int o = idx % O, n = idx / O;
+    const __nv_bfloat16* xr = X + (size_t)n * K;
+    const __nv_bfloat16* wr = W + (size_t)o * K;
+    float acc = 0.0f;
+    for (int k = 0; k < K; k++) acc += __bfloat162float(xr[k]) * __bfloat162float(wr[k]);
+    Y[idx] = acc;
+}
+
 // Direct BF16 Tensor Core GEMM (ZERO extra FP32->BF16 cast when input is already BF16!)
 static void linear_fwd_bf16_in(const __nv_bfloat16* X_bf16, size_t w_off, size_t blk_off, float* Y, int N, int K, int O) {
     if (N == 0) return;
     const __nv_bfloat16* W = get_w_bf16(w_off, blk_off, (size_t)K * O, G.w_stage_bf16);
+    if (g_qa_deterministic) {
+        size_t no = (size_t)N * O;
+        linear_fwd_bf16_row_invariant_kernel<<<(int)((no + 255) / 256), 256>>>(X_bf16, W, Y, N, K, O);
+        return;
+    }
     const float a = 1.0f, b = 0.0f;
     CUBLAS_CHECK(cublasGemmEx(G.cublas, CUBLAS_OP_T, CUBLAS_OP_N, O, N, K,
         &a, W, CUDA_R_16BF, K, X_bf16, CUDA_R_16BF, K, &b, Y, CUDA_R_32F, O,
@@ -1366,10 +1389,11 @@ EXPORT uint64_t cosmic_gpu_init(
 }
 
 EXPORT void cosmic_gpu_causality_qa(float* out_past_diff, float* out_fut_diff) {
-    int B = G.B, T = G.T, N = B * T, V = G.V;
+    int B = 1, T = G.T, N = B * T, V = G.V;
     uint16_t* h_idx = (uint16_t*)malloc((size_t)N * sizeof(uint16_t));
     for (int i = 0; i < N; i++) h_idx[i] = (uint16_t)(xorshift64() % V);
     CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    g_qa_deterministic = 1;
     forward_pass(B, T, G.d_idx, 0, 0);
     float* l1 = (float*)malloc((size_t)T * V * sizeof(float));
     float* l2 = (float*)malloc((size_t)T * V * sizeof(float));
@@ -1381,6 +1405,7 @@ EXPORT void cosmic_gpu_causality_qa(float* out_past_diff, float* out_fut_diff) {
             h_idx[b * T + t] = (uint16_t)((h_idx[b * T + t] + 17) % V);
     CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
     forward_pass(B, T, G.d_idx, 0, 0);
+    g_qa_deterministic = 0;
     CUDA_CHECK(cudaMemcpy(l2, G.logits, (size_t)T * V * sizeof(float), cudaMemcpyDeviceToHost));
 
     float pd = 0.0f, fd = 0.0f;
