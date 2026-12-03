@@ -30,9 +30,10 @@
    - **Active `gpupc` Workspace (`C:\Users\User\smol_exp\cosmic`):**
      - **Latest checkpoint per architecture (keep current; newest row = default resume target):**
 
-       | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file |
-       | :--- | :--- | :---: | :---: | :--- |
-       | `v0.6` (`1B` Sparse MoE `8E/Top-2`), newest as of this entry | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) |
+       | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
+       | :--- | :--- | :---: | :---: | :--- | :--- |
+       | `v0.6` (`1B` Sparse MoE `8E/Top-2`) | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Frozen / Alpha-Only (Final `v0.6` Checkpoint — no formal GA release planned unless Talmeez revisits it later)** |
+       | `v0.7` (`4B` Sparse MoE, planned in `plan.md`) | *Not started yet* | — | — | — | **Planned (Next Active Architecture)** |
 
      - Tokenizer: `cosmic_bpe_6144.cbpe` (Omni BPE-6144). It is tied to the corpus it was trained on, so recheck if a newer tokenizer exists.
      - Curated Replay-Mixed Corpus: `..\data\cosmic_omni_v3_train.txt` / `..\data\cosmic_omni_v3_val.txt` (use the newest corpus version when one exists).
@@ -111,4 +112,5 @@
           - **JavaScript `clamp(value, min, max)`:** Fixed! Emits exact `return Math.min(Math.max(value, min), max);` with zero Java language bleed.
           - **Identity:** Preserved (`"Hi, I'm Cosmic Alpha v0.6! I'm a 1B Sparse MoE streaming language model built in pure Rust and CUDA by Talmeez Ahmad."` — zero catastrophic forgetting).
           - **Honest Remaining Long-Range Quirk:** Across ~400+ token generations (like the full Cyan Cube ES module), `<think>` locks onto `cube` + `0x00e5ff` + `cube.rotation.y`, while the late code body can still drift on a hex color (`0x6366f1`) or tail variable name (`cone.rotation.y`) — a clean engineering target for `Cosmic v0.7` (`plan.md`).
-      - **Saved `Cosmic v0.7` `4B` Scaling Plan** to `plan.md` (`Block-64 INT8` stochastic-rounded weights + Hot-Weights/Pinned-Optimizer).
+      - **`Cosmic v0.6` Status — Frozen / Alpha-Only:** `v0.6` will **not** receive a formal GA release. `cosmic_v06_1b_omni_190m.ccosmic` ([`VoidOSS/Cosmic-Alpha-v0.6-1B-190-min`](https://huggingface.co/VoidOSS/Cosmic-Alpha-v0.6-1B-190-min)) is pinned as the **final checkpoint of `v0.6`** unless Talmeez explicitly returns to it later for a full release. Live browser verification of its verbatim first-try Three.js functions (`createGlowingRing` + `createBouncingBall`, zero console errors) is saved in `cosmic_v06_190m_showcase.html`.
+      - **Active `Cosmic v0.7` Plan (`plan.md`):** `4B` Sparse MoE (`Block-64 INT8` stochastic-rounded master weights + Pinned-RAM `Cosmic Optimizer v4`), 3-timescale `ScopedAttention v2` + `<|eot|>` stop token to fix long-range hex/variable drift, and anti-template-drift `cosmic_omni_v4` corpus.

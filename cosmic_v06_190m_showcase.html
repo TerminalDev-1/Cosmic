@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cosmic Alpha v0.6 (190-min) — Live First-Try Three.js Verification</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #07080d;
+      color: #e5e7eb;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      overflow: hidden;
+    }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(12, 14, 24, 0.84);
+      border: 1px solid rgba(168, 85, 247, 0.35);
+      border-radius: 12px;
+      padding: 14px 16px;
+      backdrop-filter: blur(10px);
+      max-width: 420px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    #hud h1 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #f3e8ff;
+      margin-bottom: 4px;
+    }
+    #hud p {
+      font-size: 12px;
+      color: #9ca3af;
+      line-height: 1.4;
+      margin-bottom: 10px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: rgba(31, 41, 55, 0.9);
+      color: #e5e7eb;
+      border: 1px solid rgba(156, 163, 175, 0.25);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover {
+      border-color: #a855f7;
+      color: #fff;
+    }
+    button.active {
+      background: #7e22ce;
+      border-color: #c084fc;
+      color: #fff;
+    }
+    #badge {
+      margin-top: 10px;
+      font-size: 11px;
+      color: #c084fc;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <h1>Cosmic Alpha v0.6 (190-min) — First-Try Three.js QA</h1>
+    <p>Running <strong>verbatim, unedited</strong> functions emitted by <code>cosmic_v06_1b_omni_190m.ccosmic</code> (1B Sparse MoE, pure Rust + CUDA, zero PyTorch, zero Q×Kᵀ attention).</p>
+    <div class="tabs">
+      <button id="btn-both" class="active">Both Scenes</button>
+      <button id="btn-ring">1. Glowing Purple Ring</button>
+      <button id="btn-ball">2. Bouncing Sphere</button>
+    </div>
+    <div id="badge">Active: createGlowingRing(scene) + createBouncingBall(scene)</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // VERBATIM FIRST-TRY OUTPUT #1 FROM Cosmic Alpha v0.6 (190-min, step=3202)
+    // Prompt: "Write a Three.js snippet that creates a glowing purple ring
+    //          hovering above a dark floor."
+    // Status: 100% prompt-exact, zero edits!
+    // =========================================================================
+    function createGlowingRing(scene) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(2.5, 0.12, 24, 96),
+        new THREE.MeshStandardMaterial({
+          color: 0xa855f7,
+          emissive: 0xa855f7,
+          emissiveIntensity: 2.0,
+          roughness: 0.2,
+          metalness: 0.6,
+        })
+      );
+      ring.position.y = 2.4;
+      scene.add(ring);
+
+      const glowLight = new THREE.PointLight(0xa855f7, 3.0, 12);
+      glowLight.position.copy(ring.position);
+      scene.add(glowLight);
+
+      return { ring, glowLight };
+    }
+
+    // =========================================================================
+    // VERBATIM FIRST-TRY OUTPUT #2 FROM Cosmic Alpha v0.6 (190-min, step=3202)
+    // Status: 100% valid animated Three.js function, zero edits!
+    // (Note: emitted on paraphrased moon-orbit prompt — valid code, wrong topic)
+    // =========================================================================
+    function createBouncingBall(scene) {
+      const ball = new THREE.Mesh(
+        new THREE.SphereGeometry(0.5, 32, 32),
+        new THREE.MeshStandardMaterial({ color: 0xa855f7, roughness: 0.25, metalness: 0.2 })
+      );
+      ball.castShadow = true;
+      scene.add(ball);
+
+      return (elapsed) => {
+        ball.position.y = 0.5 + Math.abs(Math.sin(elapsed * 3.0)) * 2.0;
+      };
+    }
+
+    // =========================================================================
+    // Minimal Three.js Host Harness (dark floor, camera, renderer, OrbitControls)
+    // =========================================================================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x07080d);
+    scene.fog = new THREE.Fog(0x07080d, 14, 34);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 4.2, 10.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 2.0, 0);
+    controls.enableDamping = true;
+
+    // Dark floor so the ring's purple PointLight and ball's shadow are clearly visible
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x11131f, roughness: 0.72, metalness: 0.15 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(24, 24, 0x2e1065, 0x1e1b2e);
+    grid.position.y = 0.005;
+    scene.add(grid);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    dirLight.position.set(5, 10, 6);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    scene.add(dirLight);
+
+    // Mount the verbatim Cosmic-generated functions into groups we can toggle
+    const ringGroup = new THREE.Group();
+    const { ring, glowLight } = createGlowingRing(ringGroup);
+    ring.castShadow = true;
+    scene.add(ringGroup);
+
+    const ballGroup = new THREE.Group();
+    const updateBall = createBouncingBall(ballGroup);
+    scene.add(ballGroup);
+
+    const badge = document.getElementById('badge');
+    const btnBoth = document.getElementById('btn-both');
+    const btnRing = document.getElementById('btn-ring');
+    const btnBall = document.getElementById('btn-ball');
+
+    function setMode(mode) {
+      [btnBoth, btnRing, btnBall].forEach((b) => b.classList.remove('active'));
+      if (mode === 'both') {
+        btnBoth.classList.add('active');
+        ringGroup.visible = true;
+        ballGroup.visible = true;
+        badge.textContent = 'Active: createGlowingRing(scene) + createBouncingBall(scene)';
+      } else if (mode === 'ring') {
+        btnRing.classList.add('active');
+        ringGroup.visible = true;
+        ballGroup.visible = false;
+        badge.textContent = 'Active: createGlowingRing(scene) — 1st-try prompt-exact';
+      } else {
+        btnBall.classList.add('active');
+        ringGroup.visible = false;
+        ballGroup.visible = true;
+        badge.textContent = 'Active: createBouncingBall(scene) — 1st-try valid code';
+      }
+    }
+
+    btnBoth.addEventListener('click', () => setMode('both'));
+    btnRing.addEventListener('click', () => setMode('ring'));
+    btnBall.addEventListener('click', () => setMode('ball'));
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const elapsed = clock.getElapsedTime();
+      ring.rotation.y = elapsed * 0.6;
+      updateBall(elapsed);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
