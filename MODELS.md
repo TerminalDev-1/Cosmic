@@ -10,7 +10,7 @@
 
 | Model | Architecture | Total / Active Params | Latest Checkpoint (`gpupc`) | Step | Corpus & Val BPC | 4-Bit Export (`RMSE` / BPC) | Peak VRAM | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :--- |
-| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, `knowledge.rs v2`, `<\|eot\|>` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_25m.ccosmic` (`8.21 GB`, `CSM7`) | `185` | `cosmic_omni_v4` (`1.8667`) | `cosmic_v07_4b_omni_25m_cb4.ccosmic-cb` (`3.85 GB`, `0.00126` / `1.8726`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 1 Complete — 25m)** |
+| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, `knowledge.rs v2`, `<\|eot\|>` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_50m.ccosmic` (`8.21 GB`, `CSM7`) | `371` | `cosmic_omni_v4` (`0.6431`) | `cosmic_v07_4b_omni_50m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.6476`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 2 Complete — 50m)** |
 
 ---
 
