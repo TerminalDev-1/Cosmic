@@ -10,11 +10,11 @@
 
 | Model | Architecture | Total / Active Params | Latest Checkpoint (`gpupc`) | Step | Corpus & Val BPC | 4-Bit Export (`RMSE` / BPC) | Peak VRAM | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :--- |
-| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, `knowledge.rs v2`, `<\|eot\|>`, `--aligned` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_100m.ccosmic` (`8.21 GB`, `CSM7`) | `742` | `cosmic_omni_v4` (`0.6910` aligned `t=0`) | `cosmic_v07_4b_omni_100m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.6969`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 4 Complete — 100m; 75m at [`VoidOSS/Cosmic-v0.7-4B-75-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-75-min), 50m at [`VoidOSS/Cosmic-v0.7-4B-50-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-50-min))** |
+| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, `knowledge.rs v2`, `<\|eot\|>`, `--aligned` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_125m.ccosmic` (`8.21 GB`, `CSM7`) | `927` | `cosmic_omni_v4` (`0.6663` aligned `t=0`) | `cosmic_v07_4b_omni_125m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.6694`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 5 Complete — 125m; 100m at [`VoidOSS/Cosmic-v0.7-4B-100-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-100-min), 75m at [`VoidOSS/Cosmic-v0.7-4B-75-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-75-min), 50m at [`VoidOSS/Cosmic-v0.7-4B-50-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-50-min))** |
 
-### Next Up: Stage 5 (`100m → 125m`, `--aligned`)
-- **Resume from:** `cosmic_v07_4b_omni_100m.ccosmic` on `gpupc` (`step = 742`, aligned `t=0` `val_BPC = 0.6910`, 4-bit `0.6969`).
-- **Stage 4 Win:** Switching to `--aligned` (every example starts at `t=0` with `state=0` + answer-only masked CE loss) cut honest `t=0` `val_BPC` from `1.8659 → 0.6910` (`-1.1749 BPC`) in one 25-min stage and stopped cross-domain drift on 3/4 unseen prompts (apples math stayed on apples, Three.js cube stayed on Three.js `Scene/PerspectiveCamera/PCFSoftShadowMap/OrbitControls`, Python palindrome stayed on typed Python string code). Another `--aligned` stage (`100m → 125m`) will lock in exact within-domain prompt fidelity.
+### Next Up: Stage 6 (`125m → 150m`, `--aligned`)
+- **Resume from:** `cosmic_v07_4b_omni_125m.ccosmic` on `gpupc` (`step = 927`, aligned `t=0` `val_BPC = 0.6663`, 4-bit `0.6694`, `delta = +0.0031`).
+- **Stage 5 Progress (`100m → 125m`):** 100% spike-free (`LR 1.0e-5` cooldown tail `7.6e-6 → 1.0e-6`), `1,009 tok/s`, `FINAL aligned val_BPC` improved `0.6910 → 0.6663` (`-0.0247 BPC`). `100-min` checkpoint (`cosmic_v07_4b_omni_100m.ccosmic` + 4-bit) published to [`VoidOSS/Cosmic-v0.7-4B-100-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-100-min).
 
 ---
 
