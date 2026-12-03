@@ -35,10 +35,53 @@ fn wsd_lr(frac: f32, max_lr: f32, min_lr: f32) -> f32 {
 }
 
 #[cfg(feature = "gpu")]
+fn parse_sft_examples(text: &str, bpe: &BpeTokenizer, max_seq: usize) -> Vec<(usize, Vec<u16>)> {
+    let mut out = Vec::new();
+    for raw in text.split("\n\nUser: ") {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() { continue; }
+        let full_str = if trimmed.starts_with("User: ") {
+            trimmed.to_string()
+        } else {
+            format!("User: {}", trimmed)
+        };
+        if let Some(pos) = full_str.find("\nAssistant: ") {
+            let split_at = pos + "\nAssistant: ".len();
+            let p_ids = bpe.encode(full_str[..split_at].as_bytes());
+            let a_ids = bpe.encode(full_str[split_at..].as_bytes());
+            if p_ids.len() >= 2 && a_ids.len() >= 2 && p_ids.len() + 4 < max_seq {
+                let mut combined = Vec::with_capacity((p_ids.len() + a_ids.len()).min(max_seq + 1));
+                combined.extend_from_slice(&p_ids);
+                let rem = (max_seq + 1).saturating_sub(combined.len());
+                combined.extend_from_slice(&a_ids[..a_ids.len().min(rem)]);
+                out.push((p_ids.len(), combined));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(feature = "gpu")]
+fn fill_sft_slot(ex: &(usize, Vec<u16>), t: usize, idx_slot: &mut [u16], tgt_slot: &mut [u16]) {
+    let (p_len, full) = ex;
+    idx_slot.fill(0);
+    tgt_slot.fill(0xFFFFu16);
+    let max_pos = full.len().saturating_sub(1).min(t);
+    for pos in 0..max_pos {
+        idx_slot[pos] = full[pos];
+        if pos + 1 >= *p_len {
+            tgt_slot[pos] = full[pos + 1];
+        }
+    }
+}
+
+#[cfg(feature = "gpu")]
 #[allow(clippy::too_many_arguments)]
 fn run_gpu_mode(
     train_ids: &[u16],
     val_ids: &[u16],
+    sft_train: &[(usize, Vec<u16>)],
+    sft_val: &[(usize, Vec<u16>)],
     vocab_size: usize,
     chars_per_tok: f64,
     bpe: Option<&BpeTokenizer>,
@@ -228,19 +271,31 @@ fn run_gpu_mode(
     let mut h_idx = vec![0u16; n];
     let mut h_tgt = vec![0u16; n];
 
+    let use_sft = !sft_train.is_empty();
     let eval_gpu = |batches: usize, idx_buf: &mut [u16], tgt_buf: &mut [u16]| -> f32 {
         let mut vrng = Rng::new(999);
         let mut sum = 0.0f32;
         for _ in 0..batches {
             for bi in 0..b {
-                let s = vrng.usize_range(max_va);
-                idx_buf[bi * t..(bi + 1) * t].copy_from_slice(&val_ids[s..s + t]);
-                tgt_buf[bi * t..(bi + 1) * t].copy_from_slice(&val_ids[s + 1..s + t + 1]);
+                if use_sft && !sft_val.is_empty() {
+                    let ex = &sft_val[vrng.usize_range(sft_val.len())];
+                    fill_sft_slot(ex, t, &mut idx_buf[bi * t..(bi + 1) * t], &mut tgt_buf[bi * t..(bi + 1) * t]);
+                } else {
+                    let s = vrng.usize_range(max_va);
+                    idx_buf[bi * t..(bi + 1) * t].copy_from_slice(&val_ids[s..s + t]);
+                    tgt_buf[bi * t..(bi + 1) * t].copy_from_slice(&val_ids[s + 1..s + t + 1]);
+                }
             }
             sum += unsafe { gpu_ffi::cosmic_gpu_eval_batch(idx_buf.as_ptr(), tgt_buf.as_ptr()) };
         }
         sum / (batches as f32)
     };
+    if use_sft {
+        println!(
+            "  [SFT MODE] Example-aligned t=0 state reset + Assistant-only masked CE loss ({} train / {} val examples)",
+            sft_train.len(), sft_val.len()
+        );
+    }
 
     let init_bpt = eval_gpu(2, &mut h_idx, &mut h_tgt);
     println!(
@@ -266,9 +321,14 @@ fn run_gpu_mode(
         let mut tr_bpt_sum = 0.0f32;
         for micro in 0..accum {
             for bi in 0..b {
-                let s = rng.usize_range(max_tr);
-                h_idx[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s..s + t]);
-                h_tgt[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s + 1..s + t + 1]);
+                if use_sft {
+                    let ex = &sft_train[rng.usize_range(sft_train.len())];
+                    fill_sft_slot(ex, t, &mut h_idx[bi * t..(bi + 1) * t], &mut h_tgt[bi * t..(bi + 1) * t]);
+                } else {
+                    let s = rng.usize_range(max_tr);
+                    h_idx[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s..s + t]);
+                    h_tgt[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s + 1..s + t + 1]);
+                }
             }
             let mut rec = 0i32;
             let mut wip = 0i32;
@@ -427,6 +487,7 @@ fn main() {
     let infer_flag = args.iter().any(|a| a == "--infer");
     let int8_w_flag = args.iter().any(|a| a == "--int8-weights");
     let pinned_opt_flag = args.iter().any(|a| a == "--pinned-opt");
+    let sft_flag = args.iter().any(|a| a == "--sft");
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -445,7 +506,7 @@ fn main() {
     let mut pos: Vec<&str> = Vec::new();
     let mut i = 1usize;
     while i < args.len() {
-        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" {
+        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();
@@ -540,8 +601,19 @@ fn main() {
         );
         #[cfg(feature = "gpu")]
         if gpu_flag {
+            let (sft_tr, sft_va) = if sft_flag {
+                let s_tr = parse_sft_examples(&train_text, &bpe_tok, 512);
+                let s_va = if let Some(ref vt) = val_text_opt {
+                    parse_sft_examples(vt, &bpe_tok, 512)
+                } else {
+                    Vec::new()
+                };
+                (s_tr, s_va)
+            } else {
+                (Vec::new(), Vec::new())
+            };
             run_gpu_mode(
-                &train_ids, &val_ids, bpe_tok.vocab_size, chars_per_tok, Some(&bpe_tok), None,
+                &train_ids, &val_ids, &sft_tr, &sft_va, bpe_tok.vocab_size, chars_per_tok, Some(&bpe_tok), None,
                 budget_sec, &preset, &save_path, &resume_path,
                 accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
                 offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,
@@ -570,7 +642,7 @@ fn main() {
     #[cfg(feature = "gpu")]
     if gpu_flag {
         run_gpu_mode(
-            &train_ids, &val_ids, vocab.vocab_size, 1.0, None, Some(&vocab),
+            &train_ids, &val_ids, &[], &[], vocab.vocab_size, 1.0, None, Some(&vocab),
             budget_sec, &preset, &save_path, &resume_path,
             accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
             offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,

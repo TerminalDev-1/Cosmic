@@ -612,13 +612,20 @@ __global__ void add_inplace_kernel(float* __restrict__ a, const float* __restric
 
 __global__ void fused_ce_loss_bwd_kernel(
     const float* __restrict__ logits, const uint16_t* __restrict__ targets,
-    float* __restrict__ dlogits, float* __restrict__ loss_sum, int N, int V, int compute_grad
+    float* __restrict__ dlogits, float* __restrict__ loss_sum, int N, int V, int compute_grad, int denom
 ) {
     int row = blockIdx.x;
     if (row >= N) return;
     int tid = threadIdx.x;
-    const float* lr = logits + (size_t)row * V;
     int tgt = (int)targets[row];
+    if (tgt == 0xFFFF || tgt >= V) {
+        if (compute_grad) {
+            float* dr = dlogits + (size_t)row * V;
+            for (int v = tid; v < V; v += 32) dr[v] = 0.0f;
+        }
+        return;
+    }
+    const float* lr = logits + (size_t)row * V;
 
     float lmax = -1e30f;
     for (int v = tid; v < V; v += 32) lmax = fmaxf(lmax, lr[v]);
@@ -629,17 +636,17 @@ __global__ void fused_ce_loss_bwd_kernel(
     for (int v = tid; v < V; v += 32) lsum += expf(lr[v] - maxv);
     for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
     float inv_sum = 1.0f / __shfl_sync(0xffffffff, lsum, 0);
-    float inv_N = 1.0f / (float)N;
+    float inv_D = 1.0f / (float)(denom > 0 ? denom : N);
 
     if (tid == 0) {
         float pt = expf(lr[tgt] - maxv) * inv_sum;
-        atomicAdd(loss_sum, -logf(fmaxf(pt, 1e-12f)) * inv_N);
+        atomicAdd(loss_sum, -logf(fmaxf(pt, 1e-12f)) * inv_D);
     }
     if (compute_grad) {
         float* dr = dlogits + (size_t)row * V;
         for (int v = tid; v < V; v += 32) {
             float p = expf(lr[v] - maxv) * inv_sum;
-            dr[v] = (p - (v == tgt ? 1.0f : 0.0f)) * inv_N;
+            dr[v] = (p - (v == tgt ? 1.0f : 0.0f)) * inv_D;
         }
     }
 }
@@ -1448,8 +1455,11 @@ EXPORT float cosmic_gpu_train_micro_step(
     uint32_t seed = (uint32_t)(eff_step * 2654435761u + (uint32_t)micro_idx * 17u);
 
     // 2. Loss + Output Head Fused Backward & Cosmic Optimizer v4 Step
+    int denom = 0;
+    for (int i = 0; i < N; i++) if (h_tgt[i] != 0xFFFFu) denom++;
+    if (denom <= 0) denom = N;
     CUDA_CHECK(cudaMemset(G.d_loss, 0, sizeof(float)));
-    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 1);
+    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 1, denom);
 
     linear_bwd_bf16in_and_step(G.dlogits, G.h_final_bf16, G.off_lm_head, G.blk_lm_head,
         G.t3, N, D, G.V, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
@@ -1566,11 +1576,14 @@ EXPORT float cosmic_gpu_train_micro_step(
 
 EXPORT float cosmic_gpu_eval_batch(const uint16_t* h_idx, const uint16_t* h_tgt) {
     int B = G.B, T = G.T, N = B * T;
+    int denom = 0;
+    for (int i = 0; i < N; i++) if (h_tgt[i] != 0xFFFFu) denom++;
+    if (denom <= 0) denom = N;
     CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(G.d_tgt, h_tgt, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
     forward_pass(B, T, G.d_idx, 0, 0);
     CUDA_CHECK(cudaMemset(G.d_loss, 0, sizeof(float)));
-    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 0);
+    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 0, denom);
     float h_loss = 0.0f;
     CUDA_CHECK(cudaMemcpy(&h_loss, G.d_loss, sizeof(float), cudaMemcpyDeviceToHost));
     return h_loss / 0.69314718f;
