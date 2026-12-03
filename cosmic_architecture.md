@@ -1,6 +1,7 @@
 # `Cosmic` Architecture — Living Design Spec
-**Branch:** `cosmic` · **Language:** Pure Rust (Zero PyTorch, Zero Recycled Attention Layers)  
-**Status:** Draft — Active Design Session (updating as ideas are added)
+**Branch:** `main` · **Language:** Pure Rust + Native CUDA FFI (Zero PyTorch, Zero Recycled Attention Layers)  
+**Status:** Active (`v0.7.0-alpha.1` — `4.13B` Sparse MoE Live on Single `8 GB` RTX 4060 Ti; `v0.6` Frozen / Alpha-Only)  
+**Copyright:** © 2026 Talmeez Ahmad (Apache-2.0)
 
 ---
 
@@ -101,3 +102,33 @@ Three concrete upgrades in `src/bpe.rs` and `cuda/cosmic_gpu.cu` that multiply r
 ### 4.5 Non-Negotiable Verification Gate (Before Scaling to `1B–2B`)
 - **Strict Causality QA:** Every new kernel (MoE router, Cosmic Codebook, larger BPE `knowledge.rs`, BF16 workspace) must pass `past_diff == 0.00e+00` (zero future-token leakage).
 - **Honest `gpupc` Benchmarks:** Head-to-head comparison against `Cosmic v0.5` on the exact same `FineWeb-Edu` split measuring `val_BPC` (lower is better), `tok/s`, `chars/s`, peak VRAM, and checkpoint size on disk.
+- **`v0.6` Final Status:** Frozen / Alpha-Only. `cosmic_v06_1b_omni_190m.ccosmic` (`980.63M` params, `step=3202`, `0.6979 val_BPC`, `4.78 GB` VRAM, published to `VoidOSS/Cosmic-Alpha-v0.6-1B-190-min`) is the final `v0.6` checkpoint unless Talmeez explicitly revisits it later for a formal release.
+
+---
+
+## 5. `Cosmic v0.7` — `4.13B` Hybrid Engine & True Long-Range Recall (Live on Single `8 GB` GPU)
+
+`Cosmic v0.7` keeps 100% Pure Cosmic (**zero `Q × K^T` self-attention, zero KV cache, zero PyTorch**) while fixing every ceiling exposed by `v0.6` and scaling to **`4.13 Billion Parameters`** (`4,132,721,664`) on a single **`8 GB` RTX 4060 Ti** (`5.20 GB` active / `5.78 GB` peak VRAM, **`99%` GPU utilization**).
+
+### 5.1 What "Hybrid `BF16` Shared Trunk + `Block-64 INT8-SR` Experts" Means (ONE Model, Not Two!)
+- **It is ONE single neural network** — think of a **tree** (or a **highway with 24 side rooms**):
+  - **The Shared Trunk (`~169M` params = `0.33 GB` in `BF16`, ~4% of the model):** The main "spine" that **every single token** passes through — reading input tokens (`tok_emb` + `emb_conv5`), normalizing (`RMSNorm`), remembering context (`ScopedAttention v2` + `knowledge.rs v2`), deciding which specialists to wake (`router`), and predicting the next token (`lm_head`). Because every token depends on these core layers, keeping them in crisp **16-bit `BF16`** protects accuracy completely (our 5-minute `50M` parity ablation proved quantizing the trunk costs `+0.35 BPC`!).
+  - **The 24 Specialist Experts (`~3.96B` params = `3.81 GB` in `Block-64 INT8-SR`, ~96% of the model):** The 24 SwiGLU feed-forward specialist "rooms" (`ffn_gu` + `ffn_down` per layer, `Top-2` active per token = **`499.41M` active params/token**). Each block of 64 weights is stored as `INT8` + one `FP16` scale (`1.03125 bytes/param`), dequantized on-the-fly into a tiny `18 MB` `BF16` staging buffer right before Tensor Core math, and updated with **unbiased IEEE stochastic rounding** (`INT8-SR`) so small learning-rate steps never stall.
+
+### 5.2 True Long-Range Memory (`ScopedAttention v2` + `knowledge.rs v2` + `<|eot|>`)
+- **`ScopedAttention v2` (Fixed Forget-Rate Gate):**
+  - `v0.6` multiplied `base_a * (1 - 0.35 * g)`, which accidentally crushed even the slowest 512-token memory channel down to a `3.6`-token half-life at initialization.
+  - `v0.7` spans log-spaced half-lives from **`2 → 1,024` tokens** and scales only the *forget rate* `(1 - base_a)` by `[0.25× .. 2.0×]`, preserving true **`455 → 2,048`-token half-lives** on slow channels (exact analytical backward gradients, zero extra VRAM or speed cost).
+- **`knowledge.rs v2` (Inverse-Linear Freshness):**
+  - Replaced `v0.6`'s steep exponential cliff `exp(-age * 0.015)` (`1.1%` signal left at 300 tokens) with smooth inverse-linear decay **`1 / (1 + age * 0.0025)`** → **`57%` signal at 300 tokens (`52×` stronger recall of `<think>` hex codes, variable names, and function signatures!)**.
+- **Clean `<|eot|>` End-of-Turn Handling:** Inference stops cleanly at `<|eot|>` instead of hallucinating a fake next `User:` turn.
+
+### 5.3 Pinned-RAM `Cosmic Optimizer v4` & `CSM7` Checkpoint Format
+- All **`4.13B`** weights stay **100% resident on the GPU** (`4.14 GB` total for Hybrid `BF16` Trunk + `INT8-SR` Experts).
+- **`Cosmic Optimizer v4` (`4.09 GB` at `1.06 B/param`)** lives in **Pinned System RAM (`cudaMallocHost`)** out of `16 GB` RAM (leaving `~7–8 GB` free for Windows) and streams one tensor at a time into a tiny `10 MB` GPU staging buffer during backward.
+- **Verified Live on `gpupc` (`RTX 4060 Ti 8 GB`, `--preset 4b`, `24E/Top-2`, `L=20, D=1536, F_exp=1792`):**
+  - **`[QA PASS]`** `past_diff = 0.00e0`, `future_diff = 4.6935`
+  - **VRAM:** **`5,326 MiB` (`5.20 GB`)** active / **`5.78 GB` peak** (zero WDDM spillover!)
+  - **GPU Utilization & Thermals:** **`99%` GPU utilization**, **`70.8 °C`**, **`145.35 W`**
+  - **60s From-Scratch Sprint:** `1,152 tok/s` (`2,354 chars/s`), `val_BPC: 6.3360 → 4.3502`
+- **Checkpoints (`CSM7`):** Magic `0x43534D37` saves the `BF16` trunk + `Block-64 INT8` experts + `Cosmic Optimizer v4` state, and seamlessly exports **4-bit (lossless, `~2.0 GB`)** or **2-bit (`~1.4 GB`)** Cosmic Compression deployment files.
