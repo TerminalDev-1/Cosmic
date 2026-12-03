@@ -28,6 +28,7 @@
      - Whenever a new checkpoint or version lands, update the table below in the same task.
    - **Pure From-Scratch Only (No Distillation):** Do **not** use external LLM distillation unless Talmeez explicitly asks for it.
    - **Active `gpupc` Workspace (`C:\Users\User\smol_exp\cosmic`):**
+     - **Full Model & Checkpoint Registry:** See **[`MODELS.md`](MODELS.md)** (living list of all `Cosmic` models across `v0.1` → `v0.7`, kept updated alongside the quick table below).
      - **Latest checkpoint per architecture (keep current; newest row = default resume target):**
 
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
