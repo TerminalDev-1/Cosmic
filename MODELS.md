@@ -10,7 +10,7 @@
 
 | Model | Architecture | Total / Active Params | Latest Checkpoint (`gpupc`) | Step | Corpus & Val BPC | 4-Bit Export (`RMSE` / BPC) | Peak VRAM | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :--- |
-| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, `knowledge.rs v2`, `<\|eot\|>` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_50m.ccosmic` (`8.21 GB`, `CSM7`) | `371` | `cosmic_omni_v4` (`0.6431`) | `cosmic_v07_4b_omni_50m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.6476`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 2 Complete — 50m)** |
+| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, `knowledge.rs v2`, `<\|eot\|>` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_75m.ccosmic` (`8.21 GB`, `CSM7`) | `557` | `cosmic_omni_v4` (`0.5566`) | `cosmic_v07_4b_omni_75m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.5631`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 3 Complete — 75m; 50m published to [`VoidOSS/Cosmic-v0.7-4B-50-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-50-min))** |
 
 ---
 
