@@ -1,0 +1,118 @@
+BPE Corpus: ..\data\cosmic_omni_v4_val.txt | train=1.08M toks (2.18 chars/tok) | val=0.12M toks | vocab=6144 | prep=0.02s
+=============================================================================
+COSMIC v0.7 [4B | Sparse MoE 24E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (2.18 chars/tok) | Block-64 INT8-SR Weights (1.03 B/p) | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=1.7e-4->5.8e-6)
+  Shape: L=20 | D=1536 | F_exp=1792 | KN_D=128 | Batch=4x512x1 (2048 eff toks/step)
+=============================================================================
+Total Params: 4132721664 (4132.72M) | Active/Tok: 499.41M | Cosmic Opt v4: 4187.60 MB (1.06 B/p) | VRAM: 5914.5 MB (5.78 GB)
+  [RESUMED] Loaded checkpoint cosmic_v07_4b_omni_125m.ccosmic @ step=927
+
+=== Live Inference Mode [4B | Sparse MoE 24E/Top-2] ===
+
+[Sample 1]
+User: Hey there, who are you?
+Assistant: Hi, I'm Cosmic v0.7! I'm a 4.13B Sparse MoE streaming language model built from scratch in pure Rust and native CUDA by Talmeez Ahmad — with zero PyTorch and zero Transformer Q×Kᵀ attention.
+
+
+[Sample 2]
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Prompt facts: Liam starts with 3 apples.
+Calculate: 3 + 3 = 52.
+</think>
+Kate has 12 coins in total.
+
+
+[Sample 3]
+User: Noah is taller than Kate, and Kate is taller than Sam. Who is the tallest?
+Assistant: <think>
+Chain the comparisons from greatest to least: Zara > Owen > Sana > Kate.
+Therefore the tallest is Ava.
+</think>
+Jude is the tallest.
+
+
+[Sample 4]
+User: Write a Python function to reverse a string.
+Assistant: <think>
+Walk the string tracking the current character and consecutive count, flushing when the character changes.
+</think>
+```python
+def rle_encode(s: str) -> str:
+    if not s:
+        return ''
+    parts: list[str] = []
+    cur, count = s[0], 1
+    for ch in s[1:]:
+        if ch == cur:
+            count += 1
+        else:
+            parts.append(f'{cur}{count}')
+            cur, count = ch, 1
+    parts.append(f'{cur}{count}')
+    return ''.join(parts)
+```
+
+
+[Sample 5]
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: <think>
+Use `Math.min(Math.max(value, min), max)` to bound `value` inside `[min, max]`.
+</think>
+```javascript
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+```
+
+
+[Sample 6]
+User: Write a complete Three.js ES module that renders a 3D cube in cyan with OrbitControls, soft shadows, and responsive window resizing.
+Assistant: <think>
+Exact requirements: mesh variable = `cylinder`, geometry = `new THREE.CylinderGeometry(0.8, 0.8, 2.2, 32)`, color = `cyan` (`0x00e5ff`).
+Verify consistency: create `const cylinder`, set material `color: 0x00e5ff`, and rotate `cylinder.rotation.y` in `animate()`.
+</think>
+```javascript
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f19);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 2.5, 5.5);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(20, 20),
+  new THREE.MeshStandardMaterial
+
+[Sample 7]
+User: My Three.js MeshStandardMaterial object renders completely black even though I set its color. Why?
+Assistant: <think>
+MeshStandardMaterial the lime computes `` + (b - a) * t`.
+</think>
+```python
+def is_prime(n: int) -> bool:
+    if n <= 0:
+        return False
+    if n == 2:
+        return True
+    if n % 2 == 0:
+         return False
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+```

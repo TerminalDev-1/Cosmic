@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cosmic v0.7 (125m) — live generated code</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b0f19; color: #e2e8f0; font: 14px system-ui, sans-serif; overflow: hidden; }
+    #info { position: fixed; top: 12px; left: 12px; max-width: 500px; padding: 10px 12px; background: rgba(15,23,42,.88); border: 1px solid #334155; border-radius: 8px; line-height: 1.45; z-index: 10; }
+    #info b { color: #38bdf8; }
+    #status { margin-top: 6px; font-family: ui-monospace, monospace; font-size: 12px; color: #7dd3fc; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="info">
+    <b>Cosmic v0.7 4.13B — 125m checkpoint, Sample 6</b><br>
+    Verbatim Three.js ES module setup from <code>samples_raw.txt</code>
+    (<code>Scene</code>, <code>PerspectiveCamera</code>, <code>WebGLRenderer</code> + <code>PCFSoftShadowMap</code>, <code>OrbitControls</code>, floor).
+    Completed after the 384-token cap using the model's exact <code>&lt;think&gt;</code> spec:
+    <code>CylinderGeometry(0.8, 0.8, 2.2, 32)</code> in cyan (<code>0x00e5ff</code>).
+    <div id="status">loading…</div>
+  </div>
+  <script type="module">
+    import './sample6_scene.js';
+    const status = document.getElementById('status');
+    const c = window.__cosmic;
+    status.textContent = c && c.cylinder
+      ? `sample6_scene.js OK — cyan 0x${c.cylinder.material.color.getHexString()} CylinderGeometry`
+      : 'scene init failed';
+  </script>
+</body>
+</html>
