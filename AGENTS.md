@@ -33,7 +33,7 @@
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
        | :--- | :--- | :---: | :---: | :--- | :--- |
        | `v0.6` (`1B` Sparse MoE `8E/Top-2`) | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Frozen / Alpha-Only (Final `v0.6` Checkpoint — no formal GA release planned unless Talmeez revisits it later)** |
-       | `v0.7` (`4B` Sparse MoE, planned in `plan.md`) | *Phase 1 Engine Verified (`50M` MoE `1.2419 BPC` in 5m); `4B` Engine (Phase 2) Next* | — | `1.2419` (`50m` 5m) | — | **Active Development (`v0.7.0-alpha.1`)** |
+       | `v0.7` (`4B` Sparse MoE `24E/Top-2`, `plan.md`) | *Phase 1 + Phase 2 Verified (`4.13B` LIVE in `5.78 GB` VRAM, `99%` GPU util); Phase 3 (`cosmic_omni_v4`) Next* | — | `4.3502` (`4B` 60s) | — | **Active Development (`v0.7.0-alpha.1`)** |
 
      - Tokenizer: `cosmic_bpe_6144.cbpe` (Omni BPE-6144). It is tied to the corpus it was trained on, so recheck if a newer tokenizer exists.
      - Curated Replay-Mixed Corpus: `..\data\cosmic_omni_v3_train.txt` / `..\data\cosmic_omni_v3_val.txt` (use the newest corpus version when one exists).
@@ -117,4 +117,10 @@
         - **Phase 1 Verified (`ScopedAttention v2` + `knowledge.rs v2` + `<|eot|>` stop handling, `gpupc`):**
           - Fixed `ScopedAttention` gate formula (`forget = (1 - base_a) * (0.25 + 1.75 * g)`, half-life `2 → 1,024` tokens) so slow channels retain `455–2,048`-token half-lives instead of being crushed to `3.6` tokens, and upgraded `knowledge.rs` from `exp(-age * 0.015)` (`1.1%` @ 300 toks) to inverse-linear `1 / (1 + age * 0.0025)` (`57%` @ 300 toks, **`52×` stronger long-range literal recall**) with zero extra VRAM or speed cost.
           - **5-Min From-Scratch `50M` MoE (`8E/Top-2`, `169.31M` total / `58.72M` active, `cosmic_omni_v3`):** `[QA PASS]` `past_diff = 0.00e0`, `future_diff = 3.5956`, `2.69 GB` VRAM, **`23,954 tok/s` (`48,938 chars/s`)**, `220` steps (`7.21M` toks), **100% monotonic spike-free** → **`FINAL val_BPC = 1.2419`** (`6.1543 → 1.2419` in `5.02m`).
-        - **Next:** Phase 2 (`Block-64 INT8` stochastic-rounded master weights + Pinned-RAM `Cosmic Optimizer v4` for `4B` on `8 GB` VRAM) + Phase 3 (`cosmic_omni_v4` synthetic-first corpus, zero `FineWeb-Edu`, zero `DeepSeek`).
+        - **Phase 2 Verified (Hybrid `BF16`-Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Optimizer v4` + `CSM7` + `--preset 4b`, `gpupc`):**
+          - **50M Parity Ablation (`All-INT8` + Pinned-RAM):** `20,477 tok/s` (`85.5%` of GPU-resident BF16 speed), `2.38 GB` VRAM, `1.5911 BPC` vs BF16 `1.2419 BPC` — proved quantizing the shared trunk (`embeddings + lm_head + router + RMSNorm`) costs `+0.35 BPC`. Immediately upgraded to **Hybrid `BF16` Trunk (`~169M` = `0.33 GB`) + `Block-64 INT8-SR` Experts (`~3.96B` = `3.81 GB`)**!
+          - **LIVE `4.13B` Sparse MoE Smoke Test (`--preset 4b`, `24E/Top-2`, `L=20, D=1536, F_exp=1792`, `4,132,721,664` total / `499.41M` active):**
+            - **`[QA PASS]`** `past_diff = 0.00e0`, `future_diff = 4.6935`
+            - **Memory & Thermals (`nvidia-smi`):** **`5,326 MiB` (`5.20 GB`)** active / **`5.78 GB` peak VRAM** (out of `8 GB` RTX 4060 Ti — zero WDDM spillover!), **`4.09 GB` Pinned RAM** (`Cosmic Optimizer v4`), **`99%` GPU utilization**, **`70.8 °C`**, **`145.35 W`**.
+            - **60s From-Scratch Sprint:** `1,152 tok/s` (`2,354 chars/s`), `9` steps → **`val_BPC: 6.3360 → 4.3502`** in 1 minute from random noise!
+        - **Next:** Phase 3 (`cosmic_omni_v4` synthetic-first corpus — zero `FineWeb-Edu`, zero `DeepSeek`) → Phase 4 (staged `25–30` min `4.13B` training runs).

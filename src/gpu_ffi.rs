@@ -13,6 +13,8 @@ extern "C" {
         kn_d: i32,
         e: i32,
         top_k: i32,
+        use_int8_w: i32,
+        use_pinned_opt: i32,
         out_vram_mb: *mut f64,
         out_opt_mb: *mut f64,
         out_active_params: *mut u64,

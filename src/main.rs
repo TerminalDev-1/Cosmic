@@ -59,8 +59,10 @@ fn run_gpu_mode(
     save_prefix: &str,
     custom_prompt: &str,
     max_gen_tokens: usize,
+    use_int8_w_flag: bool,
+    use_pinned_opt_flag: bool,
 ) {
-    // Full 17-rung Cosmic Scaling Ladder: 1M -> 1B (all Tensor-Core-aligned multiples of 64!)
+    // Full 18-rung Cosmic Scaling Ladder: 1M -> 4B (all Tensor-Core-aligned multiples of 64!)
     let (l, d, f_base, kn_d, b, t, base_max_lr, base_min_lr) = match preset {
         "1m"   => ( 4usize,  128usize,  448usize,  64usize, 32usize, 1024usize, 3.0e-3f32, 1.0e-4f32),
         "5m"   => ( 5usize,  256usize,  960usize,  64usize, 24usize, 1024usize, 2.2e-3f32, 8.0e-5f32),
@@ -79,13 +81,17 @@ fn run_gpu_mode(
         "800m" => (22usize, 1792usize, 4992usize, 128usize,  4usize,  512usize, 4.5e-4f32, 2.0e-5f32),
         "900m" => (22usize, 1920usize, 5120usize, 128usize,  4usize,  512usize, 4.2e-4f32, 2.0e-5f32),
         "1b"   => (22usize, 2048usize, 5376usize, 128usize,  4usize,  512usize, 4.0e-4f32, 2.0e-5f32),
+        "4b"   => (20usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         other  => panic!(
-            "Unknown --preset '{}'. Valid presets: 1m, 5m, 10m, 15m, 25m, 50m, 75m, 100m, 200m, 300m, 400m, 500m, 600m, 700m, 800m, 900m, 1b",
+            "Unknown --preset '{}'. Valid presets: 1m, 5m, 10m, 15m, 25m, 50m, 75m, 100m, 200m, 300m, 400m, 500m, 600m, 700m, 800m, 900m, 1b, 4b",
             other
         ),
     };
-    let e = num_experts.max(1);
+    // For --preset 4b, default to 24E/Top-2 (~4.13B total, ~499M active) + Block-64 INT8 weights + Pinned-RAM Opt!
+    let e = if preset == "4b" && num_experts <= 1 { 24 } else { num_experts.max(1) };
     let k = if e > 1 { top_k.clamp(1, e) } else { 1 };
+    let use_int8_w = use_int8_w_flag || preset == "4b";
+    let use_pinned_opt = use_pinned_opt_flag || preset == "4b";
     // For Active-Brain Sparse MoE, each expert has F_exp = F_base / top_k (64-aligned)
     // so ACTIVE compute per token matches the base preset while TOTAL brain scales by ~E / top_k!
     let f = if e > 1 {
@@ -102,9 +108,11 @@ fn run_gpu_mode(
     let tok_mode = if bpe.is_some() { format!("BPE-{} ({:.2} chars/tok)", vocab_size, chars_per_tok) } else { format!("RawChar-{}", vocab_size) };
     let moe_tag = if e > 1 { format!("Sparse MoE {}E/Top-{}", e, k) } else { "Dense".to_string() };
 
+    let w_tag = if use_int8_w { "Block-64 INT8-SR Weights (1.03 B/p)" } else { "BF16-SR Weights (2.00 B/p)" };
+    let opt_loc = if use_pinned_opt { "Pinned-RAM" } else { "GPU-VRAM" };
     println!("=============================================================================");
     println!("COSMIC v0.7 [{} | {}] — Pure Rust + Native CUDA (ZERO PyTorch!)", preset.to_uppercase(), moe_tag);
-    println!("  Tokenizer: {} | Cosmic Optimizer v4 (INT8, Accum={}, LR={:.1e}->{:.1e}) + BF16 Workspace", tok_mode, accum, max_lr, min_lr);
+    println!("  Tokenizer: {} | {} | Cosmic Opt v4 ({}, Accum={}, LR={:.1e}->{:.1e})", tok_mode, w_tag, opt_loc, accum, max_lr, min_lr);
     println!("  Shape: L={} | D={} | F_exp={} | KN_D={} | Batch={}x{}x{} ({} eff toks/step)", l, d, f, kn_d, b, t, accum, n * accum);
     println!("=============================================================================");
 
@@ -116,6 +124,8 @@ fn run_gpu_mode(
             vocab_size as i32, b as i32, t as i32,
             l as i32, d as i32, f as i32, kn_d as i32,
             e as i32, k as i32,
+            if use_int8_w { 1 } else { 0 },
+            if use_pinned_opt { 1 } else { 0 },
             &mut vram_mb, &mut opt_mb, &mut active_params,
         )
     };
@@ -397,6 +407,8 @@ fn main() {
     let gpu_flag = args.iter().any(|a| a == "--gpu");
     let bpe_flag = args.iter().any(|a| a == "--bpe");
     let infer_flag = args.iter().any(|a| a == "--infer");
+    let int8_w_flag = args.iter().any(|a| a == "--int8-weights");
+    let pinned_opt_flag = args.iter().any(|a| a == "--pinned-opt");
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -415,7 +427,7 @@ fn main() {
     let mut pos: Vec<&str> = Vec::new();
     let mut i = 1usize;
     while i < args.len() {
-        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" {
+        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();
@@ -515,6 +527,7 @@ fn main() {
                 budget_sec, &preset, &save_path, &resume_path,
                 accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
                 offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,
+                int8_w_flag, pinned_opt_flag,
             );
             return;
         }
@@ -543,6 +556,7 @@ fn main() {
             budget_sec, &preset, &save_path, &resume_path,
             accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
             offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,
+            int8_w_flag, pinned_opt_flag,
         );
         return;
     }

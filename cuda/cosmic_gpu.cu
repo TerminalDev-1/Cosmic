@@ -56,8 +56,8 @@
 } while (0)
 
 #define MAX_LAYERS   64
-#define MAX_EXPERTS  16
-#define VOPT_BLK     64     // Block-64 quantization for Cosmic Optimizer v4 & Codebook
+#define MAX_EXPERTS  32
+#define VOPT_BLK     64     // Block-64 quantization for Cosmic Optimizer v4, INT8 Weights & Codebook
 #define KN_MAX_VOCAB 8192   // Up to 8,192 BPE tokens in 16 KB on-chip SRAM!
 
 static uint64_t g_rng = 0x9e3779b97f4a7c15ULL;
@@ -89,6 +89,12 @@ __device__ __forceinline__ __nv_bfloat16 float_to_bf16_sr(float x, uint32_t seed
     return __ushort_as_bfloat16((uint16_t)(bits >> 16));
 }
 
+__device__ __forceinline__ float hash_u01(uint32_t seed) {
+    uint32_t h = seed;
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
 __global__ void fp32_to_bf16_kernel(const float* __restrict__ src, __nv_bfloat16* __restrict__ dst, size_t N) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < N) dst[i] = __float2bfloat16(src[i]);
@@ -97,6 +103,46 @@ __global__ void fp32_to_bf16_kernel(const float* __restrict__ src, __nv_bfloat16
 __global__ void bf16_to_fp32_kernel(const __nv_bfloat16* __restrict__ src, float* __restrict__ dst, size_t N) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < N) dst[i] = __bfloat162float(src[i]);
+}
+
+// Block-64 INT8 <-> BF16 Master Weight Staging (1.03125 B/param for 4B on 8 GB VRAM!)
+__global__ void quantize_bf16_to_block64_i8_kernel(
+    const __nv_bfloat16* __restrict__ src_bf16, int8_t* __restrict__ dst_i8,
+    __half* __restrict__ dst_scale, size_t count
+) {
+    size_t blk_id = (size_t)blockIdx.x;
+    int tid = threadIdx.x;
+    size_t idx = blk_id * VOPT_BLK + (size_t)tid;
+    int valid = (idx < count);
+    __shared__ float sm_abs[VOPT_BLK];
+    __shared__ float s_scale;
+    float v = valid ? __bfloat162float(src_bf16[idx]) : 0.0f;
+    if (!isfinite(v)) v = 0.0f;
+    sm_abs[tid] = fabsf(v);
+    __syncthreads();
+    for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_abs[tid] = fmaxf(sm_abs[tid], sm_abs[tid + st]); __syncthreads(); }
+    if (tid == 0) {
+        s_scale = fmaxf(sm_abs[0], 1e-6f);
+        dst_scale[blk_id] = __float2half(s_scale);
+    }
+    __syncthreads();
+    if (valid) {
+        float q = rintf((v / s_scale) * 127.0f);
+        dst_i8[idx] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q));
+    }
+}
+
+__global__ void dequant_block64_i8_to_bf16_kernel(
+    const int8_t* __restrict__ src_i8, const __half* __restrict__ src_scale,
+    __nv_bfloat16* __restrict__ dst_bf16, size_t count
+) {
+    size_t blk_id = (size_t)blockIdx.x;
+    int tid = threadIdx.x;
+    size_t idx = blk_id * VOPT_BLK + (size_t)tid;
+    if (idx < count) {
+        float s = __half2float(src_scale[blk_id]) * (1.0f / 127.0f);
+        dst_bf16[idx] = __float2bfloat16((float)src_i8[idx] * s);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -688,23 +734,141 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     }
 }
 
+// Cosmic v0.7: Block-64 INT8 Master Weight Variant with Unbiased Stochastic Rounding!
+__global__ void cosmic_optimizer_v4_i8w_block64_kernel(
+    int8_t* __restrict__ w_i8,
+    __half* __restrict__ w_scale,
+    const float* __restrict__ grads,
+    int8_t* __restrict__ m_i8,
+    __half* __restrict__ m_scale,
+    __half* __restrict__ v_rms,
+    size_t count,
+    float lr, float beta1, float beta2,
+    float bc1_inv, float bc2_sqrt_inv,
+    float weight_decay, uint32_t step_seed,
+    int is_first_micro, int is_last_micro, float inv_accum
+) {
+    size_t blk_id = (size_t)blockIdx.x;
+    int tid = threadIdx.x; // 0 .. 63
+    size_t idx = blk_id * VOPT_BLK + (size_t)tid;
+    int valid = (idx < count);
+
+    __shared__ float sm_g2[VOPT_BLK];
+    __shared__ float sm_mabs[VOPT_BLK];
+    __shared__ float sm_wabs[VOPT_BLK];
+    __shared__ float s_gclip;
+    __shared__ float s_new_mscale;
+    __shared__ float s_new_wscale;
+    __shared__ float s_vhat;
+
+    float g = valid ? grads[idx] : 0.0f;
+    if (!isfinite(g)) g = 0.0f;
+
+    sm_g2[tid] = g * g;
+    __syncthreads();
+    for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_g2[tid] += sm_g2[tid + st]; __syncthreads(); }
+    if (tid == 0) {
+        int n_in_blk = (int)((blk_id * VOPT_BLK + VOPT_BLK <= count) ? VOPT_BLK : (count - blk_id * VOPT_BLK));
+        float g_rms = sqrtf(sm_g2[0] / (float)(n_in_blk > 0 ? n_in_blk : 1));
+        s_gclip = (g_rms > 1.0f) ? (1.0f / (g_rms + 1e-6f)) : 1.0f;
+        float g_rms_clipped = g_rms * s_gclip;
+
+        float prev_s = __half2float(v_rms[blk_id]) * (1.0f / 1024.0f);
+        if (is_last_micro) {
+            float v_new = beta2 * (prev_s * prev_s) + (1.0f - beta2) * (g_rms_clipped * g_rms_clipped);
+            float s_new = sqrtf(v_new);
+            v_rms[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new * 1024.0f)));
+            s_vhat = s_new * bc2_sqrt_inv;
+        } else {
+            s_vhat = prev_s * bc2_sqrt_inv;
+        }
+    }
+    __syncthreads();
+
+    g *= s_gclip;
+
+    float old_mscale = __half2float(m_scale[blk_id]) * (1.0f / 1024.0f);
+    float m = valid ? ((float)m_i8[idx] * (old_mscale / 127.0f)) : 0.0f;
+    if (is_first_micro) {
+        m = beta1 * m + (1.0f - beta1) * inv_accum * g;
+    } else {
+        m = m + (1.0f - beta1) * inv_accum * g;
+    }
+
+    sm_mabs[tid] = valid ? fabsf(m) : 0.0f;
+    __syncthreads();
+    for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_mabs[tid] = fmaxf(sm_mabs[tid], sm_mabs[tid + st]); __syncthreads(); }
+    if (tid == 0) {
+        s_new_mscale = fmaxf(sm_mabs[0], 1e-8f);
+        m_scale[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new_mscale * 1024.0f)));
+    }
+    __syncthreads();
+
+    if (valid) {
+        float q = rintf((m / s_new_mscale) * 127.0f);
+        m_i8[idx] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q));
+    }
+
+    if (is_last_micro) {
+        float old_wscale = __half2float(w_scale[blk_id]);
+        float w = valid ? ((float)w_i8[idx] * (old_wscale * (1.0f / 127.0f))) : 0.0f;
+        float m_hat = m * bc1_inv;
+        float w_new = valid ? (w * (1.0f - lr * weight_decay) - lr * (m_hat / (s_vhat + 1e-7f))) : 0.0f;
+        if (!isfinite(w_new)) w_new = 0.0f;
+
+        sm_wabs[tid] = valid ? fabsf(w_new) : 0.0f;
+        __syncthreads();
+        for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_wabs[tid] = fmaxf(sm_wabs[tid], sm_wabs[tid + st]); __syncthreads(); }
+        if (tid == 0) {
+            s_new_wscale = fmaxf(sm_wabs[0], 1e-6f);
+            w_scale[blk_id] = __float2half(s_new_wscale);
+        }
+        __syncthreads();
+
+        if (valid) {
+            float q_f = (w_new / s_new_wscale) * 127.0f;
+            float q_lo = floorf(q_f);
+            float frac = q_f - q_lo;
+            float r = hash_u01(step_seed ^ (uint32_t)idx);
+            float q_sr = q_lo + (r < frac ? 1.0f : 0.0f);
+            w_i8[idx] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q_sr));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Global Cosmic v0.6 Engine State
+// Global Cosmic v0.7 Engine State (BF16 OR Block-64 INT8 Weights + GPU/Pinned Opt!)
 // ---------------------------------------------------------------------------
 typedef struct {
     int V, B, T, L, D, F, KN_D;
     int E, TOP_K; // E=1: Dense SwiGLU; E>1: Active-Brain Sparse MoE (E experts, TOP_K active!)
+    int use_int8_w;     // 0: BF16 master weights (2.0 B/p); 1: Block-64 INT8-SR master weights (1.03 B/p)!
+    int use_pinned_opt; // 0: GPU-resident opt; 1: Pinned Host RAM opt streamed per-tensor (~4.2 GB RAM for 4B!)
     size_t num_params;
     size_t active_params;
     size_t num_blocks;
+    size_t trunk_params;   // [0 .. trunk_params): always BF16-SR!
+    size_t trunk_blocks;
+    size_t expert_params;  // [trunk_params .. num_params): Block-64 INT8-SR when use_int8_w=1 (~96% of 4B!)
+    size_t expert_blocks;
+    size_t max_w_elems;
+    size_t max_w_blks;
     int step;
     cublasHandle_t cublas;
 
-    // 1. Compact BF16 weights + Cosmic Optimizer v4 (3.0625 B/param total!)
+    // 1. Compact Weights (BF16 OR Block-64 INT8-SR) + Cosmic Optimizer v4 (GPU OR Pinned RAM!)
     __nv_bfloat16 *params_bf16;
-    int8_t *m_i8;
-    __half *m_scale;
-    __half *v_rms;
+    int8_t *params_i8;
+    __half *w_scale;
+    __nv_bfloat16 *w_stage_bf16;   // Reusable single-tensor BF16 staging buffer (used when use_int8_w=1)
+    __nv_bfloat16 *w_stage2_bf16;  // Tiny 5*D staging buffer for emb_conv5
+
+    int8_t *m_i8;                  // GPU or Pinned Host RAM
+    __half *m_scale;               // GPU or Pinned Host RAM
+    __half *v_rms;                 // GPU or Pinned Host RAM
+    int8_t *opt_m_i8_dev;          // Single-tensor GPU staging buffer (when use_pinned_opt=1)
+    __half *opt_m_scale_dev;
+    __half *opt_v_rms_dev;
 
     // Weight offsets & block offsets
     size_t off_tok_emb, blk_tok_emb;
@@ -752,9 +916,58 @@ typedef struct {
 
 static CosmicV6Engine G;
 
+// Fetch weight tensor as BF16 pointer:
+// Trunk tensors (< trunk_params) are always BF16; Expert FFNs (>= trunk_params) dequantize on-the-fly when use_int8_w=1!
+static inline const __nv_bfloat16* get_w_bf16(size_t w_off, size_t blk_off, size_t cnt, __nv_bfloat16* stage) {
+    if (!G.use_int8_w || w_off < G.trunk_params) return G.params_bf16 + w_off;
+    size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+    dequant_block64_i8_to_bf16_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
+        G.params_i8 + (w_off - G.trunk_params), G.w_scale + (blk_off - G.trunk_blocks), stage, cnt);
+    return stage;
+}
+
+// Run Cosmic Optimizer v4 on a single tensor (Hybrid BF16-Trunk + INT8-SR Experts + GPU/Pinned-RAM opt!)
+static void run_opt_step(
+    size_t w_off, size_t blk_off, size_t cnt,
+    float lr, float wd, float b1, float b2, float bc1_inv, float bc2_sqrt_inv, uint32_t seed,
+    int is_first_micro, int is_last_micro, float inv_accum
+) {
+    size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+    int8_t* m_ptr = G.use_pinned_opt ? G.opt_m_i8_dev    : (G.m_i8 + w_off);
+    __half* ms_ptr = G.use_pinned_opt ? G.opt_m_scale_dev : (G.m_scale + blk_off);
+    __half* vr_ptr = G.use_pinned_opt ? G.opt_v_rms_dev   : (G.v_rms + blk_off);
+
+    if (G.use_pinned_opt) {
+        CUDA_CHECK(cudaMemcpyAsync(m_ptr,  G.m_i8 + w_off,      cnt * sizeof(int8_t),  cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpyAsync(ms_ptr, G.m_scale + blk_off, nblk * sizeof(__half), cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpyAsync(vr_ptr, G.v_rms + blk_off,   nblk * sizeof(__half), cudaMemcpyHostToDevice));
+    }
+
+    if (G.use_int8_w && w_off >= G.trunk_params) {
+        cosmic_optimizer_v4_i8w_block64_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
+            G.params_i8 + (w_off - G.trunk_params), G.w_scale + (blk_off - G.trunk_blocks), G.grad_scratch,
+            m_ptr, ms_ptr, vr_ptr,
+            cnt, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
+            is_first_micro, is_last_micro, inv_accum);
+    } else {
+        cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
+            G.params_bf16 + w_off, G.grad_scratch,
+            m_ptr, ms_ptr, vr_ptr,
+            cnt, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
+            is_first_micro, is_last_micro, inv_accum);
+    }
+
+    if (G.use_pinned_opt) {
+        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + w_off,      m_ptr,  cnt * sizeof(int8_t),  cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off, ms_ptr, nblk * sizeof(__half), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off,   vr_ptr, nblk * sizeof(__half), cudaMemcpyDeviceToHost));
+    }
+}
+
 // Direct BF16 Tensor Core GEMM (ZERO extra FP32->BF16 cast when input is already BF16!)
-static void linear_fwd_bf16_in(const __nv_bfloat16* X_bf16, const __nv_bfloat16* W, float* Y, int N, int K, int O) {
+static void linear_fwd_bf16_in(const __nv_bfloat16* X_bf16, size_t w_off, size_t blk_off, float* Y, int N, int K, int O) {
     if (N == 0) return;
+    const __nv_bfloat16* W = get_w_bf16(w_off, blk_off, (size_t)K * O, G.w_stage_bf16);
     const float a = 1.0f, b = 0.0f;
     CUBLAS_CHECK(cublasGemmEx(G.cublas, CUBLAS_OP_T, CUBLAS_OP_N, O, N, K,
         &a, W, CUDA_R_16BF, K, X_bf16, CUDA_R_16BF, K, &b, Y, CUDA_R_32F, O,
@@ -770,13 +983,14 @@ static void linear_bwd_bf16in_and_step(
     int is_first_micro, int is_last_micro, float inv_accum
 ) {
     if (N == 0) return;
-    __nv_bfloat16* W = G.params_bf16 + w_off;
+    size_t cnt = (size_t)K * O;
     size_t no = (size_t)N * O;
     fp32_to_bf16_kernel<<<(int)((no + 255) / 256), 256>>>(dY, G.gemm_a_bf16, no);
 
     const float a = 1.0f, b_dx = accum_dx ? 1.0f : 0.0f, b_dw = 0.0f;
     // 1. dX = dY @ W (using OLD weights BEFORE optimizer update!)
     if (dX) {
+        const __nv_bfloat16* W = get_w_bf16(w_off, blk_off, cnt, G.w_stage_bf16);
         CUBLAS_CHECK(cublasGemmEx(G.cublas, CUBLAS_OP_N, CUBLAS_OP_N, K, N, O,
             &a, W, CUDA_R_16BF, K, G.gemm_a_bf16, CUDA_R_16BF, O, &b_dx, dX, CUDA_R_32F, K,
             CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
@@ -787,12 +1001,7 @@ static void linear_bwd_bf16in_and_step(
         CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
 
     // 3. Fused Immediate Cosmic Optimizer v4 Update (ZERO global gradient buffer!)
-    size_t cnt = (size_t)K * O;
-    size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
-    cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
-        W, G.grad_scratch, G.m_i8 + w_off, G.m_scale + blk_off, G.v_rms + blk_off,
-        cnt, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-        is_first_micro, is_last_micro, inv_accum);
+    run_opt_step(w_off, blk_off, cnt, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
 }
 
 static void step_1d_param(
@@ -800,44 +1009,42 @@ static void step_1d_param(
     float lr, float wd, float b1, float b2, float bc1_inv, float bc2_sqrt_inv, uint32_t seed,
     int is_first_micro, int is_last_micro, float inv_accum
 ) {
-    size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
-    cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
-        G.params_bf16 + w_off, G.grad_scratch, G.m_i8 + w_off, G.m_scale + blk_off, G.v_rms + blk_off,
-        cnt, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-        is_first_micro, is_last_micro, inv_accum);
+    run_opt_step(w_off, blk_off, cnt, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
 }
 
-// Compute a single Cosmic v0.6 layer forward from G.x_cur into single-layer workspace (and x_out)
+// Compute a single Cosmic v0.7 layer forward from G.x_cur into single-layer workspace (and x_out)
 // When skip_moe_experts=1 (during backward recompute), runs router/dispatch only — expert FFN runs once inside bwd loop!
 static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_stats, float* x_out, int skip_moe_experts) {
     int N = B * T, D = G.D, F = G.F, KN_D = G.KN_D, blk = 256;
-    rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(G.x_cur, G.params_bf16 + G.off_ln1_w[l], G.h1_bf16, G.inv1, N, D);
+    rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(
+        G.x_cur, get_w_bf16(G.off_ln1_w[l], G.blk_ln1_w[l], (size_t)D, G.w_stage_bf16), G.h1_bf16, G.inv1, N, D);
     CUDA_CHECK(cudaMemcpy(G.x_mid, G.x_cur, (size_t)N * D * sizeof(float), cudaMemcpyDeviceToDevice));
 
-    // 1. Fused Scoped Attention + 2D Grid + Native WIPE (single D -> 2D GEMM!)
-    linear_fwd_bf16_in(G.h1_bf16, G.params_bf16 + G.off_mem_ug[l], G.ug_a, N, D, 2 * D);
+    // 1. Fused Scoped Attention v2 + 2D Grid + Native WIPE (single D -> 2D GEMM!)
+    linear_fwd_bf16_in(G.h1_bf16, G.off_mem_ug[l], G.blk_mem_ug[l], G.ug_a, N, D, 2 * D);
     cosmic_memory_fwd_fused_kernel<<<(B * D + blk - 1) / blk, blk>>>(
         G.ug_a, G.m_a_bf16, track_stats ? G.d_wipes : NULL, B, T, D);
-    linear_fwd_bf16_in(G.m_a_bf16, G.params_bf16 + G.off_mem_out[l], G.t3, N, D, D);
+    linear_fwd_bf16_in(G.m_a_bf16, G.off_mem_out[l], G.blk_mem_out[l], G.t3, N, D, D);
     add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
 
-    // 2. Direct-Indexed Surgical knowledge.rs Archive Pull (8,192 vocab in 16 KB SRAM!)
-    linear_fwd_bf16_in(G.h1_bf16, G.params_bf16 + G.off_kn_in[l], G.kn_r, N, D, KN_D);
+    // 2. Direct-Indexed Surgical knowledge.rs v2 Archive Pull (8,192 vocab in 16 KB SRAM!)
+    linear_fwd_bf16_in(G.h1_bf16, G.off_kn_in[l], G.blk_kn_in[l], G.kn_r, N, D, KN_D);
     knowledge_surgical_fwd_bf16_kernel<<<B, KN_D>>>(
         d_idx, G.kn_r, G.kn_a_bf16, track_stats ? G.d_recalls : NULL, B, T, KN_D);
-    linear_fwd_bf16_in(G.kn_a_bf16, G.params_bf16 + G.off_kn_out[l], G.t3, N, KN_D, D);
+    linear_fwd_bf16_in(G.kn_a_bf16, G.off_kn_out[l], G.blk_kn_out[l], G.t3, N, KN_D, D);
     add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
 
     // 3. SwiGLU Core (E=1 Dense OR E>1 Active-Brain Sparse MoE!)
-    rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(G.x_mid, G.params_bf16 + G.off_ln2_w[l], G.h2_bf16, G.inv2, N, D);
+    rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(
+        G.x_mid, get_w_bf16(G.off_ln2_w[l], G.blk_ln2_w[l], (size_t)D, G.w_stage_bf16), G.h2_bf16, G.inv2, N, D);
     if (G.E == 1) {
-        linear_fwd_bf16_in(G.h2_bf16, G.params_bf16 + G.off_ffn_gu[l][0], G.gu_a, N, D, 2 * F);
+        linear_fwd_bf16_in(G.h2_bf16, G.off_ffn_gu[l][0], G.blk_ffn_gu[l][0], G.gu_a, N, D, 2 * F);
         swiglu_fwd_bf16_kernel<<<((size_t)N * F + blk - 1) / blk, blk>>>(G.gu_a, G.silu_a_bf16, N, F);
-        linear_fwd_bf16_in(G.silu_a_bf16, G.params_bf16 + G.off_ffn_down[l][0], x_out, N, F, D);
+        linear_fwd_bf16_in(G.silu_a_bf16, G.off_ffn_down[l][0], G.blk_ffn_down[l][0], x_out, N, F, D);
         add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(x_out, G.x_mid, (size_t)N * D);
     } else {
         int E = G.E, K = G.TOP_K;
-        linear_fwd_bf16_in(G.h2_bf16, G.params_bf16 + G.off_router[l], G.moe_r_logits, N, D, E);
+        linear_fwd_bf16_in(G.h2_bf16, G.off_router[l], G.blk_router[l], G.moe_r_logits, N, D, E);
         CUDA_CHECK(cudaMemset(G.moe_exp_counts, 0, (size_t)E * sizeof(int)));
         moe_topk_route_kernel<<<(N + blk - 1) / blk, blk>>>(
             G.moe_r_logits, G.moe_top_idx, G.moe_top_w, G.moe_probs, G.moe_exp_counts, N, E, K);
@@ -860,9 +1067,9 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
                 int e_off = h_offsets[e];
                 moe_gather_bf16_kernel<<<((size_t)M * D + blk - 1) / blk, blk>>>(
                     G.h2_bf16, G.moe_disp_tok + e_off, G.moe_in_bf16, M, D);
-                linear_fwd_bf16_in(G.moe_in_bf16, G.params_bf16 + G.off_ffn_gu[l][e], G.gu_a, M, D, 2 * F);
+                linear_fwd_bf16_in(G.moe_in_bf16, G.off_ffn_gu[l][e], G.blk_ffn_gu[l][e], G.gu_a, M, D, 2 * F);
                 swiglu_fwd_bf16_kernel<<<((size_t)M * F + blk - 1) / blk, blk>>>(G.gu_a, G.silu_a_bf16, M, F);
-                linear_fwd_bf16_in(G.silu_a_bf16, G.params_bf16 + G.off_ffn_down[l][e], G.moe_exp_out, M, F, D);
+                linear_fwd_bf16_in(G.silu_a_bf16, G.off_ffn_down[l][e], G.blk_ffn_down[l][e], G.moe_exp_out, M, F, D);
                 moe_scatter_add_weighted_kernel<<<((size_t)M * D + blk - 1) / blk, blk>>>(
                     G.moe_exp_out, G.moe_disp_tok + e_off, G.moe_disp_w + e_off, x_out, M, D);
             }
@@ -873,8 +1080,9 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
 static void forward_pass(int B, int T, const uint16_t* d_idx, int track_stats, int save_ckpts) {
     int N = B * T, D = G.D, blk = 256;
     size_t nd = (size_t)N * D;
-    emb_fwd_kernel<<<(int)((nd + blk - 1) / blk), blk>>>(
-        d_idx, G.params_bf16 + G.off_tok_emb, G.params_bf16 + G.off_emb_conv5, G.x_cur, B, T, D);
+    const __nv_bfloat16* w_emb = get_w_bf16(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, G.w_stage_bf16);
+    const __nv_bfloat16* w_c5  = get_w_bf16(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, G.w_stage2_bf16);
+    emb_fwd_kernel<<<(int)((nd + blk - 1) / blk), blk>>>(d_idx, w_emb, w_c5, G.x_cur, B, T, D);
 
     for (int l = 0; l < G.L; l++) {
         if (save_ckpts) fp32_to_bf16_kernel<<<(int)((nd + 255) / 256), 256>>>(G.x_cur, G.x_ckpt[l], nd);
@@ -883,8 +1091,9 @@ static void forward_pass(int B, int T, const uint16_t* d_idx, int track_stats, i
     }
     if (save_ckpts) fp32_to_bf16_kernel<<<(int)((nd + 255) / 256), 256>>>(G.x_cur, G.x_ckpt[G.L], nd);
 
-    rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(G.x_cur, G.params_bf16 + G.off_ln_f_w, G.h_final_bf16, G.inv_final, N, D);
-    linear_fwd_bf16_in(G.h_final_bf16, G.params_bf16 + G.off_lm_head, G.logits, N, D, G.V);
+    rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(
+        G.x_cur, get_w_bf16(G.off_ln_f_w, G.blk_ln_f_w, (size_t)D, G.w_stage_bf16), G.h_final_bf16, G.inv_final, N, D);
+    linear_fwd_bf16_in(G.h_final_bf16, G.off_lm_head, G.blk_lm_head, G.logits, N, D, G.V);
 }
 
 // ---------------------------------------------------------------------------
@@ -905,9 +1114,22 @@ extern "C" {
 EXPORT void cosmic_gpu_free(void) {
     if (G.cublas) { cublasDestroy(G.cublas); G.cublas = NULL; }
     if (G.params_bf16) { cudaFree(G.params_bf16); G.params_bf16 = NULL; }
-    if (G.m_i8) { cudaFree(G.m_i8); G.m_i8 = NULL; }
-    if (G.m_scale) { cudaFree(G.m_scale); G.m_scale = NULL; }
-    if (G.v_rms) { cudaFree(G.v_rms); G.v_rms = NULL; }
+    if (G.params_i8) { cudaFree(G.params_i8); G.params_i8 = NULL; }
+    if (G.w_scale) { cudaFree(G.w_scale); G.w_scale = NULL; }
+    if (G.w_stage_bf16) { cudaFree(G.w_stage_bf16); G.w_stage_bf16 = NULL; }
+    if (G.w_stage2_bf16) { cudaFree(G.w_stage2_bf16); G.w_stage2_bf16 = NULL; }
+    if (G.use_pinned_opt) {
+        if (G.m_i8) { cudaFreeHost(G.m_i8); G.m_i8 = NULL; }
+        if (G.m_scale) { cudaFreeHost(G.m_scale); G.m_scale = NULL; }
+        if (G.v_rms) { cudaFreeHost(G.v_rms); G.v_rms = NULL; }
+    } else {
+        if (G.m_i8) { cudaFree(G.m_i8); G.m_i8 = NULL; }
+        if (G.m_scale) { cudaFree(G.m_scale); G.m_scale = NULL; }
+        if (G.v_rms) { cudaFree(G.v_rms); G.v_rms = NULL; }
+    }
+    if (G.opt_m_i8_dev) { cudaFree(G.opt_m_i8_dev); G.opt_m_i8_dev = NULL; }
+    if (G.opt_m_scale_dev) { cudaFree(G.opt_m_scale_dev); G.opt_m_scale_dev = NULL; }
+    if (G.opt_v_rms_dev) { cudaFree(G.opt_v_rms_dev); G.opt_v_rms_dev = NULL; }
     if (G.grad_scratch) { cudaFree(G.grad_scratch); G.grad_scratch = NULL; }
     if (G.x_ckpt_buf) { cudaFree(G.x_ckpt_buf); G.x_ckpt_buf = NULL; }
     if (G.act_buf) { cudaFree(G.act_buf); G.act_buf = NULL; }
@@ -937,6 +1159,7 @@ EXPORT void cosmic_gpu_free(void) {
 EXPORT uint64_t cosmic_gpu_init(
     int V, int B, int T, int L, int D, int F, int KN_D,
     int E, int TOP_K,
+    int use_int8_w, int use_pinned_opt,
     double* out_vram_mb, double* out_opt_mb, uint64_t* out_active_params
 ) {
     cosmic_gpu_free();
@@ -948,10 +1171,13 @@ EXPORT uint64_t cosmic_gpu_init(
 
     G.V = V; G.B = B; G.T = T; G.L = L; G.D = D; G.F = F; G.KN_D = KN_D;
     G.E = E; G.TOP_K = TOP_K; G.step = 0;
+    G.use_int8_w = use_int8_w ? 1 : 0;
+    G.use_pinned_opt = use_pinned_opt ? 1 : 0;
     int N = B * T;
     CUBLAS_CHECK(cublasCreate(&G.cublas));
     CUBLAS_CHECK(cublasSetMathMode(G.cublas, CUBLAS_DEFAULT_MATH));
 
+    // Register ALL shared trunk tensors FIRST (contiguous [0 .. trunk_params), always BF16-SR!)
     size_t p_off = 0, b_off = 0, max_w = 0, active_p = 0;
     REG_W(G.off_tok_emb,   G.blk_tok_emb,   (size_t)V * D); active_p += (size_t)V * D;
     REG_W(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D); active_p += (size_t)5 * D;
@@ -965,66 +1191,100 @@ EXPORT uint64_t cosmic_gpu_init(
         if (E > 1) {
             REG_W(G.off_router[l], G.blk_router[l], (size_t)D * E);    active_p += (size_t)D * E;
         }
+    }
+    REG_W(G.off_ln_f_w,  G.blk_ln_f_w,  (size_t)D);     active_p += (size_t)D;
+    REG_W(G.off_lm_head, G.blk_lm_head, (size_t)D * V); active_p += (size_t)D * V;
+    G.trunk_params = p_off;
+    G.trunk_blocks = b_off;
+
+    // Register ALL Expert FFN tensors SECOND ([trunk_params .. num_params): Block-64 INT8-SR when use_int8_w=1!)
+    for (int l = 0; l < L; l++) {
         for (int e = 0; e < E; e++) {
             REG_W(G.off_ffn_gu[l][e],   G.blk_ffn_gu[l][e],   (size_t)D * (2 * F));
             REG_W(G.off_ffn_down[l][e], G.blk_ffn_down[l][e], (size_t)F * D);
         }
         active_p += (size_t)TOP_K * ((size_t)D * (2 * F) + (size_t)F * D);
     }
-    REG_W(G.off_ln_f_w,  G.blk_ln_f_w,  (size_t)D);     active_p += (size_t)D;
-    REG_W(G.off_lm_head, G.blk_lm_head, (size_t)D * V); active_p += (size_t)D * V;
     G.num_params = p_off;
     G.active_params = active_p;
     G.num_blocks = b_off;
+    G.expert_params = p_off - G.trunk_params;
+    G.expert_blocks = b_off - G.trunk_blocks;
+    G.max_w_elems = max_w;
+    G.max_w_blks = (max_w + VOPT_BLK - 1) / VOPT_BLK;
     G.grad_scratch_elems = max_w;
 
-    // 1. Allocate BF16 weights (2 B/param) + Cosmic Optimizer v4 (1.0625 B/param!)
-    CUDA_CHECK(cudaMalloc(&G.params_bf16, p_off * sizeof(__nv_bfloat16)));
-    CUDA_CHECK(cudaMalloc(&G.m_i8,        p_off * sizeof(int8_t)));
-    CUDA_CHECK(cudaMalloc(&G.m_scale,     b_off * sizeof(__half)));
-    CUDA_CHECK(cudaMalloc(&G.v_rms,       b_off * sizeof(__half)));
-    CUDA_CHECK(cudaMemset(G.m_i8,    0,   p_off * sizeof(int8_t)));
-    CUDA_CHECK(cudaMemset(G.m_scale, 0,   b_off * sizeof(__half)));
-    CUDA_CHECK(cudaMemset(G.v_rms,   0,   b_off * sizeof(__half)));
+    // 1. Allocate Weights: Hybrid BF16 Trunk + Block-64 INT8-SR Experts (1.03 B/p on ~96% of 4B!)
+    if (G.use_int8_w) {
+        CUDA_CHECK(cudaMalloc(&G.params_bf16,   G.trunk_params * sizeof(__nv_bfloat16)));
+        CUDA_CHECK(cudaMalloc(&G.params_i8,     G.expert_params * sizeof(int8_t)));
+        CUDA_CHECK(cudaMalloc(&G.w_scale,       G.expert_blocks * sizeof(__half)));
+        CUDA_CHECK(cudaMalloc(&G.w_stage_bf16,  max_w * sizeof(__nv_bfloat16)));
+    } else {
+        CUDA_CHECK(cudaMalloc(&G.params_bf16,   p_off * sizeof(__nv_bfloat16)));
+    }
+
+    // Cosmic Optimizer v4 (1.0625 B/param): GPU VRAM OR Pinned System RAM!
+    if (G.use_pinned_opt) {
+        CUDA_CHECK(cudaMallocHost(&G.m_i8,    p_off * sizeof(int8_t)));
+        CUDA_CHECK(cudaMallocHost(&G.m_scale, b_off * sizeof(__half)));
+        CUDA_CHECK(cudaMallocHost(&G.v_rms,   b_off * sizeof(__half)));
+        memset(G.m_i8,    0, p_off * sizeof(int8_t));
+        memset(G.m_scale, 0, b_off * sizeof(__half));
+        memset(G.v_rms,   0, b_off * sizeof(__half));
+        CUDA_CHECK(cudaMalloc(&G.opt_m_i8_dev,    max_w * sizeof(int8_t)));
+        CUDA_CHECK(cudaMalloc(&G.opt_m_scale_dev, G.max_w_blks * sizeof(__half)));
+        CUDA_CHECK(cudaMalloc(&G.opt_v_rms_dev,   G.max_w_blks * sizeof(__half)));
+    } else {
+        CUDA_CHECK(cudaMalloc(&G.m_i8,        p_off * sizeof(int8_t)));
+        CUDA_CHECK(cudaMalloc(&G.m_scale,     b_off * sizeof(__half)));
+        CUDA_CHECK(cudaMalloc(&G.v_rms,       b_off * sizeof(__half)));
+        CUDA_CHECK(cudaMemset(G.m_i8,    0,   p_off * sizeof(int8_t)));
+        CUDA_CHECK(cudaMemset(G.m_scale, 0,   b_off * sizeof(__half)));
+        CUDA_CHECK(cudaMemset(G.v_rms,   0,   b_off * sizeof(__half)));
+    }
 
     // 2. Single reusable scratch gradient buffer
     CUDA_CHECK(cudaMalloc(&G.grad_scratch, max_w * sizeof(float)));
 
-    // Stream-initialize BF16 weights in chunks
-    const size_t CHUNK = 4 * 1024 * 1024;
-    __nv_bfloat16* hc = (__nv_bfloat16*)malloc(CHUNK * sizeof(__nv_bfloat16));
+    // Stream-initialize weights per tensor (works identically for BF16 and Block-64 INT8!)
+    __nv_bfloat16* hc = (__nv_bfloat16*)malloc(max_w * sizeof(__nv_bfloat16));
     float std_base = 0.02f;
     float rstd = 0.02f / sqrtf(2.0f * (float)L);
-    for (size_t off = 0; off < p_off; off += CHUNK) {
-        size_t n = (off + CHUNK <= p_off) ? CHUNK : (p_off - off);
-        for (size_t i = 0; i < n; i++) hc[i] = __float2bfloat16(rand_normal(std_base));
-        CUDA_CHECK(cudaMemcpy(G.params_bf16 + off, hc, n * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
-    }
-    auto set_const = [&](size_t off, size_t cnt, float val) {
-        for (size_t done = 0; done < cnt; done += CHUNK) {
-            size_t n = (done + CHUNK <= cnt) ? CHUNK : (cnt - done);
-            for (size_t i = 0; i < n; i++) hc[i] = __float2bfloat16(val);
-            CUDA_CHECK(cudaMemcpy(G.params_bf16 + off + done, hc, n * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
+    auto init_tensor = [&](size_t off, size_t blk, size_t cnt, int is_const, float val_or_std) {
+        if (is_const) {
+            for (size_t i = 0; i < cnt; i++) hc[i] = __float2bfloat16(val_or_std);
+        } else {
+            for (size_t i = 0; i < cnt; i++) hc[i] = __float2bfloat16(rand_normal(val_or_std));
+        }
+        if (G.use_int8_w && off >= G.trunk_params) {
+            CUDA_CHECK(cudaMemcpy(G.w_stage_bf16, hc, cnt * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
+            size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+            quantize_bf16_to_block64_i8_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
+                G.w_stage_bf16, G.params_i8 + (off - G.trunk_params), G.w_scale + (blk - G.trunk_blocks), cnt);
+        } else {
+            CUDA_CHECK(cudaMemcpy(G.params_bf16 + off, hc, cnt * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
         }
     };
-    auto set_norm = [&](size_t off, size_t cnt, float st) {
-        for (size_t done = 0; done < cnt; done += CHUNK) {
-            size_t n = (done + CHUNK <= cnt) ? CHUNK : (cnt - done);
-            for (size_t i = 0; i < n; i++) hc[i] = __float2bfloat16(rand_normal(st));
-            CUDA_CHECK(cudaMemcpy(G.params_bf16 + off + done, hc, n * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
-        }
-    };
-    set_norm(G.off_emb_conv5, (size_t)5 * D, 0.05f);
-    set_const(G.off_emb_conv5, (size_t)D, 1.0f);
+    init_tensor(G.off_tok_emb, G.blk_tok_emb, (size_t)V * D, 0, std_base);
+    // emb_conv5: k=0 is 1.0, k=1..4 is normal(0.05) (always in BF16 trunk!)
+    for (size_t i = 0; i < (size_t)5 * D; i++) hc[i] = __float2bfloat16((i < (size_t)D) ? 1.0f : rand_normal(0.05f));
+    CUDA_CHECK(cudaMemcpy(G.params_bf16 + G.off_emb_conv5, hc, (size_t)5 * D * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
     for (int l = 0; l < L; l++) {
-        set_const(G.off_ln1_w[l], (size_t)D, 1.0f);
-        set_const(G.off_ln2_w[l], (size_t)D, 1.0f);
-        set_norm(G.off_mem_out[l], (size_t)D * D, rstd);
-        set_norm(G.off_kn_out[l],  (size_t)KN_D * D, rstd);
-        if (E > 1) set_norm(G.off_router[l], (size_t)D * E, 0.01f);
-        for (int e = 0; e < E; e++) set_norm(G.off_ffn_down[l][e], (size_t)F * D, rstd);
+        init_tensor(G.off_ln1_w[l],   G.blk_ln1_w[l],   (size_t)D,          1, 1.0f);
+        init_tensor(G.off_mem_ug[l],  G.blk_mem_ug[l],  (size_t)D * (2 * D),0, std_base);
+        init_tensor(G.off_mem_out[l], G.blk_mem_out[l], (size_t)D * D,      0, rstd);
+        init_tensor(G.off_kn_in[l],   G.blk_kn_in[l],   (size_t)D * KN_D,   0, std_base);
+        init_tensor(G.off_kn_out[l],  G.blk_kn_out[l],  (size_t)KN_D * D,   0, rstd);
+        init_tensor(G.off_ln2_w[l],   G.blk_ln2_w[l],   (size_t)D,          1, 1.0f);
+        if (E > 1) init_tensor(G.off_router[l], G.blk_router[l], (size_t)D * E, 0, 0.01f);
+        for (int e = 0; e < E; e++) {
+            init_tensor(G.off_ffn_gu[l][e],   G.blk_ffn_gu[l][e],   (size_t)D * (2 * F), 0, std_base);
+            init_tensor(G.off_ffn_down[l][e], G.blk_ffn_down[l][e], (size_t)F * D,       0, rstd);
+        }
     }
-    set_const(G.off_ln_f_w, (size_t)D, 1.0f);
+    init_tensor(G.off_ln_f_w,  G.blk_ln_f_w,  (size_t)D,     1, 1.0f);
+    init_tensor(G.off_lm_head, G.blk_lm_head, (size_t)D * V, 0, std_base);
     free(hc);
 
     // 3. BF16 Layer Checkpoints
@@ -1171,7 +1431,8 @@ EXPORT float cosmic_gpu_train_micro_step(
 
     bf16_to_fp32_kernel<<<(int)((nd + 255) / 256), 256>>>(G.x_ckpt[G.L], G.x_cur, nd);
     CUDA_CHECK(cudaMemset(G.dx, 0, nd * sizeof(float)));
-    rmsnorm_bwd_dx_kernel<<<N, 128, 128 * sizeof(float)>>>(G.t3, G.x_cur, G.params_bf16 + G.off_ln_f_w, G.inv_final, G.dx, N, D);
+    rmsnorm_bwd_dx_kernel<<<N, 128, 128 * sizeof(float)>>>(
+        G.t3, G.x_cur, get_w_bf16(G.off_ln_f_w, G.blk_ln_f_w, (size_t)D, G.w_stage_bf16), G.inv_final, G.dx, N, D);
     rmsnorm_bwd_dw_kernel<<<D, 256>>>(G.t3, G.x_cur, G.inv_final, G.grad_scratch, N, D);
     step_1d_param(G.off_ln_f_w, G.blk_ln_f_w, (size_t)D, lr, 0.0f, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
@@ -1202,9 +1463,9 @@ EXPORT float cosmic_gpu_train_micro_step(
                 // Recompute this expert's local forward (fast, only M tokens!)
                 moe_gather_bf16_kernel<<<((size_t)M * D + blk - 1) / blk, blk>>>(
                     G.h2_bf16, G.moe_disp_tok + e_off, G.moe_in_bf16, M, D);
-                linear_fwd_bf16_in(G.moe_in_bf16, G.params_bf16 + G.off_ffn_gu[l][e], G.gu_a, M, D, 2 * F);
+                linear_fwd_bf16_in(G.moe_in_bf16, G.off_ffn_gu[l][e], G.blk_ffn_gu[l][e], G.gu_a, M, D, 2 * F);
                 swiglu_fwd_bf16_kernel<<<((size_t)M * F + blk - 1) / blk, blk>>>(G.gu_a, G.silu_a_bf16, M, F);
-                linear_fwd_bf16_in(G.silu_a_bf16, G.params_bf16 + G.off_ffn_down[l][e], G.moe_exp_out, M, F, D);
+                linear_fwd_bf16_in(G.silu_a_bf16, G.off_ffn_down[l][e], G.blk_ffn_down[l][e], G.moe_exp_out, M, F, D);
 
                 // Router weight gradient d_top_w = dot(dx[tok], exp_out[m])
                 moe_router_dw_kernel<<<M, 128, 128 * sizeof(float)>>>(
@@ -1230,7 +1491,8 @@ EXPORT float cosmic_gpu_train_micro_step(
                 G.t3, N, D, E, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
         }
 
-        rmsnorm_bwd_dx_kernel<<<N, 128, 128 * sizeof(float)>>>(G.t3, G.x_mid, G.params_bf16 + G.off_ln2_w[l], G.inv2, G.dx, N, D);
+        rmsnorm_bwd_dx_kernel<<<N, 128, 128 * sizeof(float)>>>(
+            G.t3, G.x_mid, get_w_bf16(G.off_ln2_w[l], G.blk_ln2_w[l], (size_t)D, G.w_stage_bf16), G.inv2, G.dx, N, D);
         rmsnorm_bwd_dw_kernel<<<D, 256>>>(G.t3, G.x_mid, G.inv2, G.grad_scratch, N, D);
         step_1d_param(G.off_ln2_w[l], G.blk_ln2_w[l], (size_t)D, lr, 0.0f, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
@@ -1251,17 +1513,20 @@ EXPORT float cosmic_gpu_train_micro_step(
         linear_bwd_bf16in_and_step(G.t1, G.h1_bf16, G.off_mem_ug[l], G.blk_mem_ug[l],
             G.t4, N, D, 2 * D, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
-        rmsnorm_bwd_dx_kernel<<<N, 128, 128 * sizeof(float)>>>(G.t4, G.x_cur, G.params_bf16 + G.off_ln1_w[l], G.inv1, G.dx, N, D);
+        rmsnorm_bwd_dx_kernel<<<N, 128, 128 * sizeof(float)>>>(
+            G.t4, G.x_cur, get_w_bf16(G.off_ln1_w[l], G.blk_ln1_w[l], (size_t)D, G.w_stage_bf16), G.inv1, G.dx, N, D);
         rmsnorm_bwd_dw_kernel<<<D, 256>>>(G.t4, G.x_cur, G.inv1, G.grad_scratch, N, D);
         step_1d_param(G.off_ln1_w[l], G.blk_ln1_w[l], (size_t)D, lr, 0.0f, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
     }
 
     // 4. Embedding + Local Causal Conv5 backward
-    emb_bwd_w_kernel<<<5 * D, 256>>>(G.dx, G.d_idx, G.params_bf16 + G.off_tok_emb, G.grad_scratch, B, T, D);
+    emb_bwd_w_kernel<<<5 * D, 256>>>(
+        G.dx, G.d_idx, get_w_bf16(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, G.w_stage_bf16), G.grad_scratch, B, T, D);
     step_1d_param(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, lr, 0.0f, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
     CUDA_CHECK(cudaMemset(G.grad_scratch, 0, (size_t)G.V * D * sizeof(float)));
-    emb_bwd_emb_kernel<<<(int)((nd + blk - 1) / blk), blk>>>(G.dx, G.d_idx, G.params_bf16 + G.off_emb_conv5, G.grad_scratch, B, T, D);
+    emb_bwd_emb_kernel<<<(int)((nd + blk - 1) / blk), blk>>>(
+        G.dx, G.d_idx, get_w_bf16(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, G.w_stage2_bf16), G.grad_scratch, B, T, D);
     step_1d_param(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
     float h_loss = 0.0f;
@@ -1323,7 +1588,7 @@ EXPORT void cosmic_gpu_sample(const uint16_t* prompt, int prompt_len, uint16_t* 
 }
 
 // ---------------------------------------------------------------------------
-// 7. Native `.ccosmic` (CSM6) Training Checkpoint Save/Load
+// 7. Native `.ccosmic` (CSM6 BF16 / CSM7 Block-64 INT8) Checkpoint Save/Load
 // ---------------------------------------------------------------------------
 static int stream_d2f(FILE* fp, const void* d_ptr, size_t total_bytes) {
     const size_t CHUNK = 16 * 1024 * 1024;
@@ -1357,11 +1622,21 @@ static int stream_f2d(FILE* fp, void* d_ptr, size_t total_bytes) {
     return 0;
 }
 
+static int stream_h2f(FILE* fp, const void* h_ptr, size_t total_bytes) {
+    return (fwrite(h_ptr, 1, total_bytes, fp) == total_bytes) ? 0 : -2;
+}
+
+static int stream_f2h(FILE* fp, void* h_ptr, size_t total_bytes) {
+    return (fread(h_ptr, 1, total_bytes, fp) == total_bytes) ? 0 : -2;
+}
+
 EXPORT int cosmic_gpu_save_ckpt(const char* path) {
     FILE* fp = fopen(path, "wb");
     if (!fp) return -1;
+    CUDA_CHECK(cudaDeviceSynchronize());
+    uint32_t magic = G.use_int8_w ? 0x43534D37u : 0x43534D36u; // "CSM7" (INT8-SR) or "CSM6" (BF16)
     uint32_t hdr[12] = {
-        0x43534D36u, // "CSM6" (Cosmic v0.6 + Cosmic Optimizer v4!)
+        magic,
         (uint32_t)G.V, (uint32_t)G.L, (uint32_t)G.D, (uint32_t)G.F, (uint32_t)G.KN_D,
         (uint32_t)G.E, (uint32_t)G.TOP_K,
         (uint32_t)G.step, (uint32_t)(G.num_params & 0xFFFFFFFFULL),
@@ -1369,10 +1644,22 @@ EXPORT int cosmic_gpu_save_ckpt(const char* path) {
     };
     if (fwrite(hdr, sizeof(uint32_t), 12, fp) != 12) { fclose(fp); return -2; }
     int rc = 0;
-    rc |= stream_d2f(fp, G.params_bf16, G.num_params * sizeof(__nv_bfloat16));
-    rc |= stream_d2f(fp, G.m_i8,        G.num_params * sizeof(int8_t));
-    rc |= stream_d2f(fp, G.m_scale,     G.num_blocks * sizeof(__half));
-    rc |= stream_d2f(fp, G.v_rms,       G.num_blocks * sizeof(__half));
+    if (G.use_int8_w) {
+        rc |= stream_d2f(fp, G.params_bf16, G.trunk_params * sizeof(__nv_bfloat16));
+        rc |= stream_d2f(fp, G.params_i8,   G.expert_params * sizeof(int8_t));
+        rc |= stream_d2f(fp, G.w_scale,     G.expert_blocks * sizeof(__half));
+    } else {
+        rc |= stream_d2f(fp, G.params_bf16, G.num_params * sizeof(__nv_bfloat16));
+    }
+    if (G.use_pinned_opt) {
+        rc |= stream_h2f(fp, G.m_i8,    G.num_params * sizeof(int8_t));
+        rc |= stream_h2f(fp, G.m_scale, G.num_blocks * sizeof(__half));
+        rc |= stream_h2f(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+    } else {
+        rc |= stream_d2f(fp, G.m_i8,    G.num_params * sizeof(int8_t));
+        rc |= stream_d2f(fp, G.m_scale, G.num_blocks * sizeof(__half));
+        rc |= stream_d2f(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+    }
     fclose(fp);
     return rc;
 }
@@ -1382,7 +1669,8 @@ EXPORT int cosmic_gpu_load_ckpt(const char* path) {
     if (!fp) return -1;
     uint32_t hdr[12];
     if (fread(hdr, sizeof(uint32_t), 12, fp) != 12) { fclose(fp); return -2; }
-    if (hdr[0] != 0x43534D36u || (int)hdr[1] != G.V || (int)hdr[2] != G.L ||
+    uint32_t expected_magic = G.use_int8_w ? 0x43534D37u : 0x43534D36u;
+    if (hdr[0] != expected_magic || (int)hdr[1] != G.V || (int)hdr[2] != G.L ||
         (int)hdr[3] != G.D || (int)hdr[4] != G.F || (int)hdr[5] != G.KN_D ||
         (int)hdr[6] != G.E || (int)hdr[7] != G.TOP_K) {
         fclose(fp);
@@ -1390,10 +1678,22 @@ EXPORT int cosmic_gpu_load_ckpt(const char* path) {
     }
     G.step = (int)hdr[8];
     int rc = 0;
-    rc |= stream_f2d(fp, G.params_bf16, G.num_params * sizeof(__nv_bfloat16));
-    rc |= stream_f2d(fp, G.m_i8,        G.num_params * sizeof(int8_t));
-    rc |= stream_f2d(fp, G.m_scale,     G.num_blocks * sizeof(__half));
-    rc |= stream_f2d(fp, G.v_rms,       G.num_blocks * sizeof(__half));
+    if (G.use_int8_w) {
+        rc |= stream_f2d(fp, G.params_bf16, G.trunk_params * sizeof(__nv_bfloat16));
+        rc |= stream_f2d(fp, G.params_i8,   G.expert_params * sizeof(int8_t));
+        rc |= stream_f2d(fp, G.w_scale,     G.expert_blocks * sizeof(__half));
+    } else {
+        rc |= stream_f2d(fp, G.params_bf16, G.num_params * sizeof(__nv_bfloat16));
+    }
+    if (G.use_pinned_opt) {
+        rc |= stream_f2h(fp, G.m_i8,    G.num_params * sizeof(int8_t));
+        rc |= stream_f2h(fp, G.m_scale, G.num_blocks * sizeof(__half));
+        rc |= stream_f2h(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+    } else {
+        rc |= stream_f2d(fp, G.m_i8,    G.num_params * sizeof(int8_t));
+        rc |= stream_f2d(fp, G.m_scale, G.num_blocks * sizeof(__half));
+        rc |= stream_f2d(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+    }
     fclose(fp);
     return rc == 0 ? G.step : rc;
 }
@@ -1445,8 +1745,28 @@ EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rm
     while (done < G.num_params) {
         size_t n = G.num_params - done;
         if (n > CHUNK_W) n = CHUNK_W;
-        CUDA_CHECK(cudaMemcpy(h_w, G.params_bf16 + done, n * sizeof(uint16_t), cudaMemcpyDeviceToHost));
+        if (G.use_int8_w && done < G.trunk_params && done + n > G.trunk_params) {
+            n = G.trunk_params - done;
+        }
         size_t n_blks = (n + VOPT_BLK - 1) / VOPT_BLK;
+        if (G.use_int8_w && done >= G.trunk_params) {
+            size_t e_off = done - G.trunk_params;
+            size_t e_blk = e_off / VOPT_BLK;
+            int8_t* h_i8 = (int8_t*)malloc(n * sizeof(int8_t));
+            __half* h_sc = (__half*)malloc(n_blks * sizeof(__half));
+            CUDA_CHECK(cudaMemcpy(h_i8, G.params_i8 + e_off, n * sizeof(int8_t), cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(h_sc, G.w_scale + e_blk, n_blks * sizeof(__half), cudaMemcpyDeviceToHost));
+            for (size_t b = 0; b < n_blks; b++) {
+                float s = __half2float(h_sc[b]) * (1.0f / 127.0f);
+                size_t cnt = (b * VOPT_BLK + VOPT_BLK <= n) ? VOPT_BLK : (n - b * VOPT_BLK);
+                for (size_t i = 0; i < cnt; i++) {
+                    h_w[b * VOPT_BLK + i] = f32_to_bf16_bits((float)h_i8[b * VOPT_BLK + i] * s);
+                }
+            }
+            free(h_i8); free(h_sc);
+        } else {
+            CUDA_CHECK(cudaMemcpy(h_w, G.params_bf16 + done, n * sizeof(uint16_t), cudaMemcpyDeviceToHost));
+        }
 
         for (size_t b = 0; b < n_blks; b++) {
             float vals[VOPT_BLK];
@@ -1547,6 +1867,9 @@ EXPORT int cosmic_gpu_load_codebook(const char* path) {
     while (done < G.num_params) {
         size_t n = G.num_params - done;
         if (n > CHUNK_W) n = CHUNK_W;
+        if (G.use_int8_w && done < G.trunk_params && done + n > G.trunk_params) {
+            n = G.trunk_params - done;
+        }
         size_t n_blks = (n + VOPT_BLK - 1) / VOPT_BLK;
         size_t rb = n_blks * in_blk_bytes;
         if (fread(in_buf, 1, rb, fp) != rb) { free(h_w); free(in_buf); fclose(fp); return -5; }
@@ -1563,7 +1886,31 @@ EXPORT int cosmic_gpu_load_codebook(const char* path) {
                 h_w[b * VOPT_BLK + i] = pal[code];
             }
         }
-        CUDA_CHECK(cudaMemcpy(G.params_bf16 + done, h_w, n * sizeof(uint16_t), cudaMemcpyHostToDevice));
+        if (G.use_int8_w && done >= G.trunk_params) {
+            size_t e_off = done - G.trunk_params;
+            size_t e_blk = e_off / VOPT_BLK;
+            int8_t* h_i8 = (int8_t*)malloc(n * sizeof(int8_t));
+            __half* h_sc = (__half*)malloc(n_blks * sizeof(__half));
+            for (size_t b = 0; b < n_blks; b++) {
+                size_t cnt = (b * VOPT_BLK + VOPT_BLK <= n) ? VOPT_BLK : (n - b * VOPT_BLK);
+                float amax = 1e-6f;
+                for (size_t i = 0; i < cnt; i++) {
+                    float v = fabsf(bf16_bits_to_f32(h_w[b * VOPT_BLK + i]));
+                    if (v > amax) amax = v;
+                }
+                h_sc[b] = __float2half(amax);
+                float inv_s = 127.0f / amax;
+                for (size_t i = 0; i < cnt; i++) {
+                    float q = rintf(bf16_bits_to_f32(h_w[b * VOPT_BLK + i]) * inv_s);
+                    h_i8[b * VOPT_BLK + i] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q));
+                }
+            }
+            CUDA_CHECK(cudaMemcpy(G.params_i8 + e_off, h_i8, n * sizeof(int8_t), cudaMemcpyHostToDevice));
+            CUDA_CHECK(cudaMemcpy(G.w_scale + e_blk, h_sc, n_blks * sizeof(__half), cudaMemcpyHostToDevice));
+            free(h_i8); free(h_sc);
+        } else {
+            CUDA_CHECK(cudaMemcpy(G.params_bf16 + done, h_w, n * sizeof(uint16_t), cudaMemcpyHostToDevice));
+        }
         done += n;
     }
     free(h_w); free(in_buf);
