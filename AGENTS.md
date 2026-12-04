@@ -49,6 +49,9 @@
 
 ---
 
+## Cosmic V2 (branch `cosmic-v2`, design stage)
+- Plan in **[`COSMIC_V2.md`](COSMIC_V2.md)**: **Cosmic Attention** (64–128 memory slots per layer that tokens read and write by content; no token-to-token attention, constant cost per token) + **Attention Storage Bus** (`attention_storage.rs`, direct-indexed overflow store for long contexts). Phase 0 A/B gates on the prompt-shuffle gap. Training sessions stay at a few hours, never multi-day.
+
 ## Verified Architecture & Benchmark Changelog (`v0.1` → `v0.5`)
 
 - **`Cosmic v0.1` (Pure-Rust Smoke QA, Laptop CPU, 3.1s):**
