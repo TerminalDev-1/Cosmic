@@ -53,6 +53,9 @@
 - Plan in **[`COSMIC_V2.md`](COSMIC_V2.md)**: **Cosmic Attention** (64–128 memory slots per layer that tokens read and write by content; no token-to-token attention, constant cost per token) + **Attention Storage Bus** (`attention_storage.rs`, direct-indexed overflow store for long contexts). Phase 0 A/B gates on the prompt-shuffle gap. Training sessions stay at a few hours, never multi-day.
 - **Phase 0 done (`2026-12-04`, not passed):** Cosmic Attention implemented (`--slots M`, CUDA fwd + chunk-replay bwd, self-test vs CPU reference and finite differences, `CSV2`/`CSV3` checkpoints). 50M A/B, 12 min each on `cosmic_omni_v6`: the plain v0.7 block already reads prompts strongly at 50M (wrong-prompt loss `+325%`, vs `+9%` on the 4B 200m), 64 slots tie it (val `0.1586` vs `0.1497`, drill attribute accuracy `54.4%` vs `56.0%`) on 33% fewer tokens, but run `33%` slower and drop needle recall to `14.55%` (vs `100%`). Full table in `COSMIC_V2.md`. New probe: `tools/drill_accuracy.py`.
 
+- **Throughput plan approved (`2026-12-04`, `COSMIC_V2.md`):** profile -> sequence packing -> overlap optimizer PCIe traffic -> MoE host syncs -> **Space Quantization (SQ)** (4-bit Cosmic Compression palettes trained in on the experts, masters offloaded to pinned RAM, router BF16, routing-agreement gate). Every step VRAM-neutral or lower; possible ~6B target.
+- **Step 0 profile (`2026-12-04`, Nsight Systems, `tools/profile_breakdown.py`, `bench/profile/v07_4b_b2s1024.json`):** 4B micro-step (2,048 tokens) = `1,895 ms`: forward GEMMs on the non-Tensor-Core FP32 path (`CUBLAS_COMPUTE_32F_PEDANTIC`) `592 ms` (`31%`), optimizer momentum over PCIe `552 ms` (`29%`, `3.37 GB` each way per micro-step), GPU idle `9.5%`, INT8 dequant `8%`, optimizer kernels `8%`, backward GEMMs (Tensor Cores) only `5%`.
+
 ## Verified Architecture & Benchmark Changelog (`v0.1` → `v0.5`)
 
 - **`Cosmic v0.1` (Pure-Rust Smoke QA, Laptop CPU, 3.1s):**

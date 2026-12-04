@@ -175,6 +175,38 @@ is ~12 GB; BF16 masters would not fit. For the 4B either fits.
 **Gate:** A/B vs INT8 experts on the same data and wall time: val BPC, the Three.js / drill benchmarks, routing
 agreement, tok/s and VRAM. SQ ships only if quality holds.
 
+### Step 0 result: profile of one 4B training step (2026-12-04)
+
+Nsight Systems trace of the 4.13B MoE (`--preset 4b --aligned --batch 2 --seq 1024 --accum 4`, `cosmic_omni_v5`),
+150 s of training, analysed with `tools/profile_breakdown.py` over the training window only (80 micro-steps).
+Raw numbers: `bench/profile/v07_4b_b2s1024.json`. One micro-step (2,048 tokens) takes **1,895 ms** (~1,080 tok/s,
+matching the unprofiled runs).
+
+| Where the time goes (per micro-step) | ms | Share |
+| :--- | :---: | :---: |
+| **Forward matmuls on the slow FP32 path** (`CUBLAS_COMPUTE_32F_PEDANTIC` turns Tensor Cores off: `magma_sgemmEx` + `gemmSN`) | 592 | 31% |
+| **Optimizer state over PCIe** (INT8 momentum + scales, 3.37 GB each way, every micro-step, not overlapped) | 552 | 29% |
+| GPU idle (waiting on the CPU: 265 blocking `cudaMemcpy` per micro-step, MoE expert counts) | 180 | 9.5% |
+| INT8 expert dequant (each expert matrix dequantized 3x per micro-step) | 150 | 8% |
+| Optimizer kernels | 156 | 8% |
+| Backward matmuls (Tensor Cores) | 97 | 5% |
+| Recurrence, `knowledge.rs`, MoE routing, norms, SwiGLU, casts | ~145 | 8% |
+
+Findings:
+
+- **The forward pass never used Tensor Cores.** Forward GEMMs are computed in strict FP32 (`PEDANTIC`), while the
+  backward, which does twice the maths, uses Tensor Cores and takes 97 ms. Switching the forward to the same mode
+  as the backward is a one-line change with **zero VRAM** cost; the exact causality QA already uses its own
+  row-invariant kernel, so it does not depend on this.
+- **The optimizer round trip is the second wall.** Zero-VRAM gradient accumulation folds each micro-batch into the
+  momentum, so the full momentum crosses PCIe twice per micro-step (4x per optimizer step at `--accum 4`) on the
+  compute stream. Overlapping it with compute needs only a second staging buffer the size of one expert matrix
+  (~5.5 MB).
+- Padding waste (step 1) multiplies all of this: at `--seq 1024` only `44.4%` of the tokens are real.
+
+Updated order: **0b** forward GEMMs on Tensor Cores (one line, verify loss parity) -> **1** packing -> **2** overlap
+the optimizer traffic -> **3** MoE host syncs -> **4** Space Quantization.
+
 ## Open questions
 
 - Slot count per layer: 64 vs 128 (Phase 0 tests both).
