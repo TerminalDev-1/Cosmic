@@ -125,3 +125,7 @@ cargo run --release --features gpu -- --preset 50m --bpe
 - `bench_flashrope_50m_fineweb.py` — PyTorch `FlashRoPE-TF` baseline for Receipt #1
 - `receipt2_needle_recall.py` — 4K-token Needle-in-a-Haystack recall probe for Receipt #2
 - `publish_cosmic_hf.py` — Hugging Face model card & checkpoint publisher
+
+---
+
+<sub>p.s. it started keeping notes. [`CSM-V?`](https://huggingface.co/VoidOSS/CSM-V)</sub>
