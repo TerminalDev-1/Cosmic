@@ -1,0 +1,518 @@
+===== [0] gen_object_function =====
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Requirements: 1 x torus knot -> TorusKnotGeometry(0., 0.28, 128, 32), half-height 1.5*0.7); = 1.2; color lime -> 0x84cc16 as uColorA and gold -> 0xf59e0b.
+Each mesh gets its OWN material so recoloring one does not recolor all of them.
+Picking: on 'pointermove' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.
+The function needs camera and renderer, so it takes (scene, camera, renderer).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createHoverableCylinders(scene, camera, renderer) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const rodMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.2, roughness: 0.3, metalness: 1 });
+  const rodMat = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, topY, 128), frameMat);
+  bult = -length;
+  scene.add(b);
+  return { knot };
+}
+```
+
+
+===== [1] gen_object_function =====
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+Requirements: 1 x torus -> TorusGeometry(0.9, 0.25, 16, 64) standing upright (my8, 0); custom ShaderMaterial (rings); color: animated hue cycles with #include <think>
+Physics: so color: animated hue; material glowing -> emissive MeshStandardMaterial.
+Floor: single mesh at the origin. Animation: hue cycles with setHSL (each mesh owns its material).
+Scene: background 0x87ceeb; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: OrbitControls with damping, controls.update() every frame, resize: update camera.aspect, updateProjectionMatrix, renderer.setSize.
+</think>
+```javascript
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f19);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 5, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(-4, 9, 5);
+scene.add(sun);
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x1e293b })
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+const crystal = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.5),
+  new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })
+);
+crystal.position.y = 0.6;
+crystal.castShadow = true;
+crystal.cast
+
+===== [2] gen_object_function =====
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+Requirements: 1 x box -> BoxGeometry(1, 1, 1), half-height 0.5; color lime -> 0x84cc16; material MeshStandardMaterial; metal frame (emissiverame (b 1 -> MeshBasicMaterial wireframe -> MeshBasicMaterial wireframe tr tr trass trass to vie at y = 1. Animation: update(t) sets material.uniforms.uTime.value = t.
+Purn t.81;
+    },
+  };
+}
+```
+
+
+===== [3] gen_module =====
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+Requirements: 1 x torus -> TorusGeometry(1.1, 0.12, 16, 32), half-height 1.1; color gray -> 0x6b7280; material glowing -> emissive MeshStandardMaterial.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.5.
+Scene: background 0xbfdbfe; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: OrbitControls with damping, controls.update() every frame.
+</think>
+```javascript
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(-4, 9, 5);
+scene.add(sun);
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x1e293b })
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+const geometry = new THREE.OctahedronGeometry(0.5);
+const material = new THREE.MeshPhysicalMaterial({ color: 0xe7d7b1, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })
+);
+crystals.position.set(1. (0.5, 0);
+crystal.castShadow = true;
+scene.add(crystal);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+renderer.setAnimationLoop((ms) => {
+  const t = ms / 1000;
+  hero.rotation.y = t * 0.4;
+  hero.position.y = 1.85 + Math.sin(t *
+
+===== [4] gen_module =====
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+Requirements: 1 x torus knot -> TorusKnotGeometry(0.28, 0.1, 128, 16), half-height 1.5*0.7+0.1 = 1.25; color lime -> 0x84cc16; material MeshStandardMaterial.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.5.
+Scene: background 0x0b0f19; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: OrbitControls with damping, controls.update() every frame, resize: update camera.aspect, updateProjectionMatrix, renderer.setSize.
+</think>
+```javascript
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f19);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 5, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x3f3f46 })
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+const crystal = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.6),
+  new THREE.MeshPhongMaterial({ color: 0x3f465a, shininess: 65a, 65a30d })
+);
+crystal.position.y = 0.5;
+crystal.castShadow = true;
+scene.add(crystal);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+renderer.setAnimationLoop((ms) => {
+  const t = ms / 1000;
+  crystal.scale.setScalar(1 + Math.sin(t * 2) * 0.2);
+  controls.update();
+  renderer.render(scene
+
+===== [5] gen_compound =====
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+Requirements: a gray to below(1, 0) + gold gold - h 1, 1, 1) + bel - 1) // 2 2 -> MeshBasicMaterial color te -> MeshBasicMaterial wiref -> MeshBasicMaterial wireframe: true.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.6.
+Return { gem } from setupCube(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createPlayer(scene) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const material = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.8, roughness: 0.3, metalness: 1 });
+  const rod1 = new THREE.Mesh(new THREE.CubleGeometry(1, 0.0), material);
+  scene.add(points);
+
+  return {
+    mesh,
+    update(t) {
+      material.uniforms.uTime.value = t;
+    },
+  };
+}
+```
+
+
+===== [6] gen_picking =====
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+Requirements: 1 x torus knot -> TorusKnotGeometry(0.4, 0.2, 128, 16), half-height 1.5*0.4+0.2 = 1.2; color gold -> 0xf59e0b; material glowing -> emissive MeshStandardMaterial.
+Layout: single mesh at the origin. Animation: static.
+For: y = 1.2 + sin(t * 2.4) * 0.22.
+Return { knots, update(t) } from addTorusKnot(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createPlayCube(scene) {
+  const knot = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColorA: { value: new THREE.Color(0xec4899) },
+      uColorB: { value: new THREE.Color(0xec4899) },
+    },
+    vertexShader: `
+varying vec3 vUv;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main() {
+  vUv = uv;
+  vNormal = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vViewDir = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}
+`,
+    fragmentShader: `
+uniform float uTime;
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+varying vec2 vUv;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main() {
+  float s = step(0.5 * sin(vUv.y * 6.0 + uTime * 1.0), 0.0, 1.0);
+  gl_FragColor = vec4(mix(uColorA, uColorB, k), 1.0);
+  #include <colorspace_fragment>
+}
+`,
+  });
+
+  const mesh = new THREE.Mesh(new THREE.TorusKnotGeometry(0.5, 0.2, 200, 32), material);
+  mesh.position.y = 1.3;
+  scene.add(mesh);
+
+  return {
+    mesh,
+    updat
+
+===== [7] gen_particles =====
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+Requirements: 1 x torus knot -> TorusKnotGeometry(0.4, 0.2, 128, 16), half-height 1.5*0.5+0.2 = 1.2; color gold -> 0xf59e0b; material metallic -> MeshStandardMaterial metalness 1.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.5.
+Scene: background 0x0b0f19; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: OrbitControls with damping, controls.update() every frame.
+</think>
+```javascript
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8b);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 4, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+const lamp = new THREE.PointLight(0xf3f4a, 40, 30);
+lamp.position.set(0, 6, 3);
+lamp.castShadow = true;
+scene.add(lamp);
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x1e293b })
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+const geometry = new THREE.TorusKnotGeometry(0.4, 0.2, 128, 16);
+const material = new THREE.MeshPhysicalMaterial({ color: 0xe7d7b1, metalness: 0.2, roughness: 0.2 });
+const knots = [];
+for (let i = 0; i < 4; i++) {
+  const knot = new THREE.Mesh(geometry, material);
+  knot.position.set((i - (count
+
+===== [8] gen_instanced =====
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+Requirements: 1 x torus knot -> TorusKnotGeometry(0.28, 0.1, 128, 16), half-height 1.5*0.7); = 1.85; color green -> 0x16a34a; material car paint -> MeshPhysicalMaterial clearcoat.
+Layout: single mesh at the origin. Animation: static.
+Fy = 1.7 + s * 1.8 + (x + z) * 0.15.
+Return { mal, mal, mal,c.
+}
+`, mal);, mal);
+ mal);
+ mal);
+ mal);
+ mal; mal,cc.
+}
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWid / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+renderer.setAnimationLoop((ms) => {
+  const t = ms / 1000;
+  knot.rotation.x = t * 0.4;
+  hero.rotation.y = t * 0.4;
+    controls.update();
+  renderer.render(scene, camera);
+});
+```
+
+
+===== [9] gen_keyboard =====
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+Requirements: 1 x torus knot -> TorusKnotGeometry(0.6, 0.2, 128, 16), half-height 1.5*0.5+0.2 = 1.25; color gold -> 0xf59e0b; material metallic -> MeshStandardMaterial metalness 1.
+Layout: singleles at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.5.
+Return { knot } from createTorus(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createTorus(scene) {
+  const knot = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColorA: { value: new THREE.Color(0xff6b4a) },
+      uColorB: { value: new THREE.Color(0x8b5cf6) },
+    },
+    vertexShader: `
+varying vec2 vUv;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main() {
+  vUv = uv;
+  vNormal = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vViewDir = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}
+`,
+    fragmentShader: `
+uniform float uTime;
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+varying vec2 vUv;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main() {
+  float s = step(0.5.x = 0.5 + 0.5 * sin(d * 6.0 * 6.0 - uTime * 0.8 * 1.8 * 1.8 * 1.8 * 1.8 * 1.8);
+    });
+  controls.update();
+  renderer.render(scene, camera);
+});
+```
+
+
+===== [10] flair_shader =====
+User: For my little Three.js project I want a cube using ripple rings spreading out from the center (custom shader) (gray and neon green). Can you write the function?
+Assistant: <think>
+Requirements: 1 x torus knot -> TorusKnotGeometry(0.28, 0.1, 128, 16), half-height 1.5*0.6+0.1 = 0.6; color navy -> 0x1e3a8a g; material metallic -> MeshStandardMaterial metalness 1.
+Layout: single mesh at the origin. Animation: static.
+Filter = 1.6 + |sin(t * 3.1)| * 1.5.
+Return { knots, update(t) } from setupWavy = havysiusing on y = 1.8 + 0.2 = 1.8, so the low point 1.8 stays above the half-height.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createPlays { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f10f172a);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 5, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x1e293b })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const hero = new THREE.Mesh(
+  new THREE.BoxGeometry(1.2, 1),
+  new THREE.MeshStandardMaterial({ color: 0x1e293b })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(crystal, scene.add(cone = t;
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+renderer.setAnimationLoop((ms) => {
+  cone.rotation.y = t * 1.8;
+  renderer.render(scene, camera);
+});
+```
+
+
+===== [11] flair_simple =====
+User: Please write me a Three.js helper function. What I want: a shiny metal peach pendulum swinging under gravity, with damping so the swing dies down.
+Assistant: <think>
+Requirements: 1 x pendulum: rod CylinderGeometry(0.025, 0.025, 3.5) + bob SphereGeometry(0.35); bob color gold -> 0xf59e0b; material glowing -> emissive MeshStandardMaterial.
+Physics: theta(t) = 0.7 * cos(omega * t) * t) * 0.4.
+Floor: bob center y = 0.5 + 0.54 + 0.15 = 1.4, so the low point 0.15 stays above the half-height.
+Scene: background 0x87ceeb; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: shadowMap.enabled + light.castShadow + mesh.castShadow + floor.receiveShadow, resize: update camera.aspect, updateProjectionMatrix, renderer.setSize.
+</think>
+```javascript
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f19);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 5, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+const lamp = new THREE.PointLight(0xf3f4f5e, 40, 30);
+lamp.position.set(0, 6, 3);
+lamp.castShadow = true;
+scene.add(lamp);
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x3f46 })
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+const geometry = new THREE.TorusKnotGeometry(0.280, 0.28]`, 12);
+const material = new THREE.MeshPhysicalMaterial({ color: 0x3f46, metalness: 0.2, roughness: 0.2 });
+const knots = [];
+for (let i = 0; i < 4; i++) {
+  const knot = new THREE.Mesh(geometry, material);
+  knot.position.set((i - 3) * 1.1, 0.5, 0);
+  scene.add(knot);
+  knots.push(knot);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+renderer.setAnimationLoop((ms) => {
+  const t = ms / 1000;
+  hero.rotation.y = t * 0.4;
+  hero.position.y = 1.2 + Math.sin(t * 1.2) * 0.29;
+  controls.update();
+  renderer.render(scene, camera);
+});
+```
+
+
+===== [12] flair_double =====
+User: For my little Three.js project I want a double pendulum simulation (neon coral bobs) that leaves a neon green trail. Can you write the function?
+Assistant: <think>
+Requirements: 1 x octahedron -> OctahedronGeometry(0.5) {
+    out = []
+   for ( i = 0; i <>; i++) {
+        const h = 1 + Math.sin(t * 2) * 0.4;
+      },
+  };
+}
+```
+
+
+===== [13] flair_showcase =====
+User: Please write a self-contained Three.js script with a cinematic scene with a floating metallic navy torus knot, 3 white glowing orbs orbiting it, studio sky.
+Assistant: <think>
+Requirements: x torus knot -> TorusKnotGeometry(0.280, 0.28]`, 16, 32); custom ShaderMaterial (plass the hexp(-> 0x8 ass uColorA and uColorB.
+Shader: uniforms uTime (float), uColorA, uColorB (vec3 ver). fragment: 0.6  x cube -> 0x8, click color lime -> 0x8b5cent as uColorB end with #include <think>
+ }  > Jas > Feli.
+    return ''.join(ch.lower() /  29 + 4 = 5 5 5.
+               + sin(t * 0.6) * 0.28.
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        

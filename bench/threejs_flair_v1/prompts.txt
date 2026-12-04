@@ -1,0 +1,12 @@
+<<<COSMIC_PROMPT>>>
+User: For my little Three.js project I want a cube using ripple rings spreading out from the center (custom shader) (gray and neon green). Can you write the function?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: a shiny metal peach pendulum swinging under gravity, with damping so the swing dies down.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: For my little Three.js project I want a double pendulum simulation (neon coral bobs) that leaves a neon green trail. Can you write the function?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with a cinematic scene with a floating metallic navy torus knot, 3 white glowing orbs orbiting it, studio sky.
+Assistant: <think>

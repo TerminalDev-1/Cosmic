@@ -10,11 +10,12 @@
 
 | Model | Architecture | Total / Active Params | Latest Checkpoint (`gpupc`) | Step | Corpus & Val BPC | 4-Bit Export (`RMSE` / BPC) | Peak VRAM | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :--- |
-| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, fixed `knowledge.rs` induction lookup, `<\|eot\|>`, `--aligned` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_200m.ccosmic` (`8.82 GB`, `CSK7`) | `1472` | `cosmic_omni_v5` (`0.3231` aligned, 12 val examples) | `cosmic_v07_4b_omni_200m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.3277`) | `5.78 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 7 Complete — 200m at [`VoidOSS/Cosmic-v0.7-4B-200-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-200-min); 150m transparency release at [`VoidOSS/Cosmic-v0.7-4B-150-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-150-min); 100m / 75m / 50m also on HF)** |
+| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, fixed `knowledge.rs` induction lookup, `<\|eot\|>`, `--aligned` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_225m.ccosmic` (`8.82 GB`, `CSK7`) | `1646` | `cosmic_omni_v6` (`0.1422` flair val) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.1534`) | `5.84 GB` | **Active Training (`v0.7.0-alpha.1`, Stage 8 Complete — 225m, not published: regressed on the held-out benchmark, `0/14` run; best generation checkpoint stays 200m at [`VoidOSS/Cosmic-v0.7-4B-200-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-200-min); 150m / 100m / 75m / 50m also on HF)** |
 
-### Next Up: Stage 8 (`200m → 250m`, `--aligned`, if Talmeez wants it)
-- **Resume from:** `cosmic_v07_4b_omni_200m.ccosmic` on `gpupc` (`step = 1472`, `CSK7`).
-- **Stage 6 (`125m → 150m`):** first stage on the fixed lookup + `cosmic_omni_v5`; `0.3937` BPC (12 val examples), samples regressed vs `125m`. **Stage 7 (`150m → 200m`, 50 min, WSD peak `2.0e-5`):** `0.3231` BPC on the same examples. Held-out Three.js fast benchmark: `0/10` prompts met at temp `0.25` (4/10 run) and temp `1.0` (0/10 run): answer format learned, prompt following not yet (`demos/v07_200m`).
+### Stage 8 (`200m → 225m`, done) and what's next
+- **Stage 8:** `cosmic_omni_v6` (prompt-binding drills + minimal pairs, then visual-flair shaders / pendulums / showcase scenes, `20%` replay), steps `1472 → 1646`. Loss fell (flair val `1.1525 → 0.1422`) but the held-out Three.js benchmark regressed: `0/10` fast prompts run (`200m`: `4/10`), `0/4` flair prompts run (`demos/v07_225m`).
+- **Prompt-shuffle diagnostic (`tools/prompt_shuffle_diag.py`):** a wrong prompt raises answer loss only `10–15%` on both `200m` and `225m`, so the model leans on template priors instead of the request.
+- **Resume target:** newest is `cosmic_v07_4b_omni_225m.ccosmic` (`step = 1646`), but `200m` (`step = 1472`) generates better: ask Talmeez which to resume.
 
 ---
 
