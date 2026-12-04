@@ -254,7 +254,39 @@ the loss gap is directional, the real-token gain is the solid number.
 Measured progress on the 4B since the profile: `~550` real tok/s (old engine, unpacked) -> **`1,604`** real tok/s,
 same VRAM.
 
-Updated order: **0b** forward GEMMs on Tensor Cores (done) -> **1** packing (done) -> **2** overlap
+### Step 2 result: optimizer overlap (2026-12-04, default on, `--no-opt-overlap` for the old path, `run_overlap_ab.bat`)
+
+With the pinned-RAM optimizer, every tensor's momentum used to go CPU -> GPU, through the optimizer kernel and back
+on the compute stream, so the GPU waited on PCIe. Now the existing staging buffer is split into two halves and
+tensors stream through them in chunks: copy-in of one chunk (stream `s_h2d`), the optimizer kernel of another
+(compute stream) and copy-out of a third (stream `s_d2h`) run at the same time, ordered by events. Chunked kernel
+launches keep the same stochastic-rounding stream (`rng_off`), so the result is bit-identical. **Zero extra VRAM**
+(same buffer, rounded up to whole 64-blocks).
+
+**QA:** new start-up self-test `OPTIMIZER OVERLAP` runs one serial and one overlapped update (accumulate + step)
+on the largest BF16 trunk tensor (2 chunks) and an INT8 expert tensor: **0 differing bytes** in weights, scales
+and host momentum. Causality QA passes.
+
+| A/B, 150 s each, `--pack`, from scratch, same seed | Serial | Overlap |
+| :--- | :---: | :---: |
+| 50M with pinned-RAM optimizer: real tok/s | `35,914` | **`38,271` (+6.6%)** (GPU-resident optimizer: `39,201`) |
+| 50M: final val BPC (256 fixed examples) | `0.2106` | `0.1978` |
+| 4B: real tok/s | `1,416` | **`1,568` (+11%)** |
+| 4B: final val BPC (64 fixed examples) | `3.3425` | `3.2706` |
+| VRAM | `2.46 GB` / `5.78 GB` | `2.46 GB` / `5.78 GB` |
+
+Honest notes: early-training 4B speed varies run to run (an identical serial packed run earlier gave `1,604`), so
+the 4B gain is within noise of a single run; the 50M gain is steady over the whole run.
+
+**Re-profile of the 4B (packing + overlap, `bench/profile/v2_4b_pack_overlap.json`):** a micro-step is now
+`1,224 ms` (was `1,895 ms`) and carries ~86% real tokens (was ~44%). Kernels take `~800 ms`; the GPU is busy
+`93.2%`, so `~340 ms` per micro-step is still copy time that compute does not hide (about two thirds of the
+`~510 ms` of transfers). Why: copies only exist in the backward pass, and inside the expert loop each expert's
+momentum (5.5 MB, ~0.4 ms over PCIe) takes several times longer than that expert's matmuls, so that loop is
+PCIe-bound; hiding the rest would mean prefetching momentum during the forward pass into extra VRAM, which the
+VRAM rule rules out. The remaining lever is fewer bytes (smaller momentum).
+
+Updated order: **0b** forward GEMMs on Tensor Cores (done) -> **1** packing (done) -> **2** overlap (done)
 the optimizer traffic -> **3** MoE host syncs -> **4** Space Quantization.
 
 ## Open questions

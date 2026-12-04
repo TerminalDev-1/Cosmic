@@ -997,8 +997,10 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     float lr, float beta1, float beta2,
     float bc1_inv, float bc2_sqrt_inv,
     float weight_decay, uint32_t step_seed,
-    int is_first_micro, int is_last_micro, float inv_accum
+    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off
 ) {
+    // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
+    // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
     size_t blk_id = (size_t)blockIdx.x;
     int tid = threadIdx.x; // 0 .. 63
     size_t idx = blk_id * VOPT_BLK + (size_t)tid;
@@ -1060,13 +1062,13 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
 
     // 3. Re-quantize INT8 momentum (unbiased SR); apply BF16-SR weight update ONLY on last micro-batch!
     if (valid) {
-        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)idx ^ 0x5bd1e995u);
+        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)(idx + rng_off) ^ 0x5bd1e995u);
 
         if (is_last_micro) {
             float w = __bfloat162float(w_bf16[idx]);
             float m_hat = m * bc1_inv;
             float w_new = w * (1.0f - lr * weight_decay) - lr * (m_hat / (s_vhat + 1e-7f));
-            w_bf16[idx] = float_to_bf16_sr(w_new, step_seed ^ (uint32_t)idx);
+            w_bf16[idx] = float_to_bf16_sr(w_new, step_seed ^ (uint32_t)(idx + rng_off));
         }
     }
 }
@@ -1083,8 +1085,10 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     float lr, float beta1, float beta2,
     float bc1_inv, float bc2_sqrt_inv,
     float weight_decay, uint32_t step_seed,
-    int is_first_micro, int is_last_micro, float inv_accum
+    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off
 ) {
+    // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
+    // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
     size_t blk_id = (size_t)blockIdx.x;
     int tid = threadIdx.x; // 0 .. 63
     size_t idx = blk_id * VOPT_BLK + (size_t)tid;
@@ -1143,7 +1147,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     __syncthreads();
 
     if (valid) {
-        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)idx ^ 0x5bd1e995u);
+        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)(idx + rng_off) ^ 0x5bd1e995u);
     }
 
     if (is_last_micro) {
@@ -1167,7 +1171,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
             float q_f = (w_new / s_new_wscale) * 127.0f;
             float q_lo = floorf(q_f);
             float frac = q_f - q_lo;
-            float r = hash_u01(step_seed ^ (uint32_t)idx);
+            float r = hash_u01(step_seed ^ (uint32_t)(idx + rng_off));
             float q_sr = q_lo + (r < frac ? 1.0f : 0.0f);
             w_i8[idx] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q_sr));
         }
@@ -1204,7 +1208,14 @@ typedef struct {
     int8_t *m_i8;                  // GPU or Pinned Host RAM
     __half *m_scale;               // GPU or Pinned Host RAM
     __half *v_rms;                 // GPU or Pinned Host RAM
-    int8_t *opt_m_i8_dev;          // Single-tensor GPU staging buffer (when use_pinned_opt=1)
+    // Optimizer overlap (use_pinned_opt=1): the staging buffer is split into two halves (slots). Tensors are
+    // streamed through them in chunks: copy-in of one chunk, the optimizer kernel of another and copy-out of a
+    // third run at the same time on separate streams (s_h2d / s_d2h), so PCIe no longer stalls compute.
+    // Same buffer as before: zero extra VRAM.
+    cudaStream_t s_h2d, s_d2h;
+    cudaEvent_t ev_in[2], ev_done[2], ev_free[2];
+    int opt_slot;
+    int8_t *opt_m_i8_dev;          // GPU staging buffer (when use_pinned_opt=1), max_w_blks * 64 bytes
     __half *opt_m_scale_dev;
     __half *opt_v_rms_dev;
 
@@ -1277,41 +1288,82 @@ static inline const __nv_bfloat16* get_w_bf16(size_t w_off, size_t blk_off, size
 }
 
 // Run Cosmic Optimizer v4 on a single tensor (Hybrid BF16-Trunk + INT8-SR Experts + GPU/Pinned-RAM opt!)
+// One optimizer launch over [e0, e0 + ne) of a tensor (block-aligned), momentum at m / ms / vr.
+static void opt_launch(size_t w_off, size_t blk_off, size_t e0, size_t ne, int8_t* m, __half* ms, __half* vr,
+    float lr, float wd, float b1, float b2, float bc1_inv, float bc2_sqrt_inv, uint32_t seed,
+    int is_first_micro, int is_last_micro, float inv_accum) {
+    size_t nb = (ne + VOPT_BLK - 1) / VOPT_BLK, b0 = e0 / VOPT_BLK;
+    if (G.use_int8_w && w_off >= G.trunk_params) {
+        cosmic_optimizer_v4_i8w_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
+            G.params_i8 + (w_off - G.trunk_params) + e0, G.w_scale + (blk_off - G.trunk_blocks) + b0, G.grad_scratch + e0,
+            m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
+            is_first_micro, is_last_micro, inv_accum, e0);
+    } else {
+        cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
+            G.params_bf16 + w_off + e0, G.grad_scratch + e0,
+            m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
+            is_first_micro, is_last_micro, inv_accum, e0);
+    }
+}
+
+static int g_opt_overlap = 1; // --no-opt-overlap: old serial copy -> kernel -> copy on one stream
+
+// Run Cosmic Optimizer v4 on a single tensor (Hybrid BF16-Trunk + INT8-SR Experts + GPU/Pinned-RAM opt!)
 static void run_opt_step(
     size_t w_off, size_t blk_off, size_t cnt,
     float lr, float wd, float b1, float b2, float bc1_inv, float bc2_sqrt_inv, uint32_t seed,
     int is_first_micro, int is_last_micro, float inv_accum
 ) {
     size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
-    int8_t* m_ptr = G.use_pinned_opt ? G.opt_m_i8_dev    : (G.m_i8 + w_off);
-    __half* ms_ptr = G.use_pinned_opt ? G.opt_m_scale_dev : (G.m_scale + blk_off);
-    __half* vr_ptr = G.use_pinned_opt ? G.opt_v_rms_dev   : (G.v_rms + blk_off);
-
-    if (G.use_pinned_opt) {
-        CUDA_CHECK(cudaMemcpyAsync(m_ptr,  G.m_i8 + w_off,      cnt * sizeof(int8_t),  cudaMemcpyHostToDevice));
-        CUDA_CHECK(cudaMemcpyAsync(ms_ptr, G.m_scale + blk_off, nblk * sizeof(__half), cudaMemcpyHostToDevice));
-        CUDA_CHECK(cudaMemcpyAsync(vr_ptr, G.v_rms + blk_off,   nblk * sizeof(__half), cudaMemcpyHostToDevice));
+    if (!G.use_pinned_opt) { // momentum lives on the GPU
+        opt_launch(w_off, blk_off, 0, cnt, G.m_i8 + w_off, G.m_scale + blk_off, G.v_rms + blk_off,
+            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
+        return;
     }
-
-    if (G.use_int8_w && w_off >= G.trunk_params) {
-        cosmic_optimizer_v4_i8w_block64_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
-            G.params_i8 + (w_off - G.trunk_params), G.w_scale + (blk_off - G.trunk_blocks), G.grad_scratch,
-            m_ptr, ms_ptr, vr_ptr,
-            cnt, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-            is_first_micro, is_last_micro, inv_accum);
-    } else {
-        cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
-            G.params_bf16 + w_off, G.grad_scratch,
-            m_ptr, ms_ptr, vr_ptr,
-            cnt, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-            is_first_micro, is_last_micro, inv_accum);
+    if (!g_opt_overlap || G.max_w_blks < 2) { // serial: whole tensor through the staging buffer on the compute stream
+        CUDA_CHECK(cudaMemcpyAsync(G.opt_m_i8_dev,    G.m_i8 + w_off,      cnt * sizeof(int8_t),  cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpyAsync(G.opt_m_scale_dev, G.m_scale + blk_off, nblk * sizeof(__half), cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpyAsync(G.opt_v_rms_dev,   G.v_rms + blk_off,   nblk * sizeof(__half), cudaMemcpyHostToDevice));
+        opt_launch(w_off, blk_off, 0, cnt, G.opt_m_i8_dev, G.opt_m_scale_dev, G.opt_v_rms_dev,
+            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
+        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + w_off,      G.opt_m_i8_dev,    cnt * sizeof(int8_t),  cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off, G.opt_m_scale_dev, nblk * sizeof(__half), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off,   G.opt_v_rms_dev,   nblk * sizeof(__half), cudaMemcpyDeviceToHost));
+        return;
     }
-
-    if (G.use_pinned_opt) {
-        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + w_off,      m_ptr,  cnt * sizeof(int8_t),  cudaMemcpyDeviceToHost));
-        CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off, ms_ptr, nblk * sizeof(__half), cudaMemcpyDeviceToHost));
-        CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off,   vr_ptr, nblk * sizeof(__half), cudaMemcpyDeviceToHost));
+    // Overlapped: chunks of at most half the staging buffer, alternating between its two halves.
+    //   s_h2d: wait until the slot's previous chunk was copied out, copy this chunk in
+    //   compute stream: wait for the copy-in, run the optimizer kernel
+    //   s_d2h: wait for the kernel, copy the chunk out (frees the slot)
+    size_t ch_blk = G.max_w_blks / 2;
+    for (size_t b0 = 0; b0 < nblk; b0 += ch_blk) {
+        size_t nb = (nblk - b0 < ch_blk) ? (nblk - b0) : ch_blk;
+        size_t e0 = b0 * VOPT_BLK;
+        size_t ne = (cnt - e0 < nb * VOPT_BLK) ? (cnt - e0) : nb * VOPT_BLK;
+        int sl = G.opt_slot; G.opt_slot ^= 1;
+        int8_t* m  = G.opt_m_i8_dev    + (size_t)sl * ch_blk * VOPT_BLK;
+        __half* ms = G.opt_m_scale_dev + (size_t)sl * ch_blk;
+        __half* vr = G.opt_v_rms_dev   + (size_t)sl * ch_blk;
+        CUDA_CHECK(cudaStreamWaitEvent(G.s_h2d, G.ev_free[sl], 0));
+        CUDA_CHECK(cudaMemcpyAsync(m,  G.m_i8 + w_off + e0,      ne * sizeof(int8_t), cudaMemcpyHostToDevice, G.s_h2d));
+        CUDA_CHECK(cudaMemcpyAsync(ms, G.m_scale + blk_off + b0, nb * sizeof(__half), cudaMemcpyHostToDevice, G.s_h2d));
+        CUDA_CHECK(cudaMemcpyAsync(vr, G.v_rms + blk_off + b0,   nb * sizeof(__half), cudaMemcpyHostToDevice, G.s_h2d));
+        CUDA_CHECK(cudaEventRecord(G.ev_in[sl], G.s_h2d));
+        CUDA_CHECK(cudaStreamWaitEvent(0, G.ev_in[sl], 0));
+        opt_launch(w_off, blk_off, e0, ne, m, ms, vr,
+            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
+        CUDA_CHECK(cudaEventRecord(G.ev_done[sl], 0));
+        CUDA_CHECK(cudaStreamWaitEvent(G.s_d2h, G.ev_done[sl], 0));
+        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + w_off + e0,      m,  ne * sizeof(int8_t), cudaMemcpyDeviceToHost, G.s_d2h));
+        CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off + b0, ms, nb * sizeof(__half), cudaMemcpyDeviceToHost, G.s_d2h));
+        CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off + b0,   vr, nb * sizeof(__half), cudaMemcpyDeviceToHost, G.s_d2h));
+        CUDA_CHECK(cudaEventRecord(G.ev_free[sl], G.s_d2h));
     }
+}
+
+// Host momentum must be fully written back before anyone reads it (next micro-step, checkpoint save).
+static void opt_drain(void) {
+    if (G.use_pinned_opt && G.s_d2h) CUDA_CHECK(cudaStreamSynchronize(G.s_d2h));
 }
 
 static int g_qa_deterministic = 0;
@@ -1518,6 +1570,11 @@ EXPORT void cosmic_gpu_free(void) {
         if (G.v_rms) { cudaFree(G.v_rms); G.v_rms = NULL; }
     }
     if (G.opt_m_i8_dev) { cudaFree(G.opt_m_i8_dev); G.opt_m_i8_dev = NULL; }
+    if (G.s_h2d) {
+        cudaStreamSynchronize(G.s_h2d); cudaStreamSynchronize(G.s_d2h);
+        cudaStreamDestroy(G.s_h2d); cudaStreamDestroy(G.s_d2h); G.s_h2d = G.s_d2h = NULL;
+        for (int k = 0; k < 2; k++) { cudaEventDestroy(G.ev_in[k]); cudaEventDestroy(G.ev_done[k]); cudaEventDestroy(G.ev_free[k]); }
+    }
     if (G.opt_m_scale_dev) { cudaFree(G.opt_m_scale_dev); G.opt_m_scale_dev = NULL; }
     if (G.opt_v_rms_dev) { cudaFree(G.opt_v_rms_dev); G.opt_v_rms_dev = NULL; }
     if (G.grad_scratch) { cudaFree(G.grad_scratch); G.grad_scratch = NULL; }
@@ -1632,7 +1689,15 @@ EXPORT uint64_t cosmic_gpu_init(
         memset(G.m_i8,    0, p_off * sizeof(int8_t));
         memset(G.m_scale, 0, b_off * sizeof(__half));
         memset(G.v_rms,   0, b_off * sizeof(__half));
-        CUDA_CHECK(cudaMalloc(&G.opt_m_i8_dev,    max_w * sizeof(int8_t)));
+        CUDA_CHECK(cudaMalloc(&G.opt_m_i8_dev,    G.max_w_blks * VOPT_BLK * sizeof(int8_t)));
+        CUDA_CHECK(cudaStreamCreateWithFlags(&G.s_h2d, cudaStreamNonBlocking));
+        CUDA_CHECK(cudaStreamCreateWithFlags(&G.s_d2h, cudaStreamNonBlocking));
+        for (int k = 0; k < 2; k++) {
+            CUDA_CHECK(cudaEventCreateWithFlags(&G.ev_in[k], cudaEventDisableTiming));
+            CUDA_CHECK(cudaEventCreateWithFlags(&G.ev_done[k], cudaEventDisableTiming));
+            CUDA_CHECK(cudaEventCreateWithFlags(&G.ev_free[k], cudaEventDisableTiming));
+        }
+        G.opt_slot = 0;
         CUDA_CHECK(cudaMalloc(&G.opt_m_scale_dev, G.max_w_blks * sizeof(__half)));
         CUDA_CHECK(cudaMalloc(&G.opt_v_rms_dev,   G.max_w_blks * sizeof(__half)));
     } else {
@@ -2157,6 +2222,75 @@ EXPORT int cosmic_gpu_pack_selftest(float* out_err, int* out_wipes) {
     return fails;
 }
 
+__global__ void fill_hash_grad_kernel(float* g, size_t n, uint32_t seed) {
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) g[i] = (hash_u01(seed ^ (uint32_t)i * 2654435761u) * 2.0f - 1.0f) * ((i % 97) == 0 ? 8.0f : 0.05f);
+}
+
+// Optimizer-overlap exactness test (pinned-RAM optimizer only). For the largest trunk tensor (BF16 path) and the
+// first INT8 expert tensor (when present): same random gradient, same starting weights and momentum, one serial
+// update vs one overlapped (chunked, multi-stream) update. Weights and host momentum must be bit-identical.
+// Everything is restored afterwards. Returns failed checks; *out_bytes_diff = differing bytes; *out_chunks =
+// chunks the largest tensor was split into (>= 2 means the multi-chunk path was exercised).
+EXPORT int cosmic_gpu_opt_overlap_selftest(long long* out_bytes_diff, int* out_chunks) {
+    *out_bytes_diff = 0; *out_chunks = 0;
+    if (!G.use_pinned_opt) return 0;
+    size_t tens[2][3]; int nt = 0; // {w_off, blk_off, cnt}
+    tens[nt][0] = G.off_tok_emb; tens[nt][1] = G.blk_tok_emb; tens[nt][2] = (size_t)G.V * G.D; nt++;
+    if (G.use_int8_w) { tens[nt][0] = G.off_ffn_gu[0][0]; tens[nt][1] = G.blk_ffn_gu[0][0]; tens[nt][2] = (size_t)G.D * 2 * G.F; nt++; }
+    size_t ch_blk = G.max_w_blks / 2;
+    *out_chunks = ch_blk ? (int)(((tens[0][2] + VOPT_BLK - 1) / VOPT_BLK + ch_blk - 1) / ch_blk) : 1;
+    int fails = 0; long long diff = 0;
+    int saved_overlap = g_opt_overlap;
+    for (int k = 0; k < nt; k++) {
+        size_t w_off = tens[k][0], blk_off = tens[k][1], cnt = tens[k][2], nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+        int i8 = G.use_int8_w && w_off >= G.trunk_params;
+        size_t wbytes = i8 ? cnt : cnt * 2, sbytes = i8 ? nblk * 2 : 0;
+        void* wdev = i8 ? (void*)(G.params_i8 + (w_off - G.trunk_params)) : (void*)(G.params_bf16 + w_off);
+        void* sdev = i8 ? (void*)(G.w_scale + (blk_off - G.trunk_blocks)) : NULL;
+        size_t hm = cnt + nblk * 4; // host momentum bytes: m_i8 + m_scale + v_rms
+        std::vector<char> w0(wbytes), s0(sbytes), m0(hm), wA(wbytes), sA(sbytes), mA(hm), wB(wbytes), sB(sbytes), mB(hm);
+        auto grab = [&](std::vector<char>& w, std::vector<char>& sc, std::vector<char>& m) {
+            CUDA_CHECK(cudaDeviceSynchronize());
+            CUDA_CHECK(cudaMemcpy(w.data(), wdev, wbytes, cudaMemcpyDeviceToHost));
+            if (sbytes) CUDA_CHECK(cudaMemcpy(sc.data(), sdev, sbytes, cudaMemcpyDeviceToHost));
+            memcpy(m.data(), G.m_i8 + w_off, cnt);
+            memcpy(m.data() + cnt, G.m_scale + blk_off, nblk * 2);
+            memcpy(m.data() + cnt + nblk * 2, G.v_rms + blk_off, nblk * 2);
+        };
+        auto put = [&](const std::vector<char>& w, const std::vector<char>& sc, const std::vector<char>& m) {
+            CUDA_CHECK(cudaDeviceSynchronize());
+            CUDA_CHECK(cudaMemcpy(wdev, w.data(), wbytes, cudaMemcpyHostToDevice));
+            if (sbytes) CUDA_CHECK(cudaMemcpy(sdev, sc.data(), sbytes, cudaMemcpyHostToDevice));
+            memcpy(G.m_i8 + w_off, m.data(), cnt);
+            memcpy(G.m_scale + blk_off, m.data() + cnt, nblk * 2);
+            memcpy(G.v_rms + blk_off, m.data() + cnt + nblk * 2, nblk * 2);
+        };
+        grab(w0, s0, m0);
+        for (int mode = 0; mode < 2; mode++) {
+            g_opt_overlap = mode;
+            for (int micro = 0; micro < 2; micro++) { // accumulate (first) then step (last)
+                fill_hash_grad_kernel<<<(unsigned)((cnt + 255) / 256), 256>>>(G.grad_scratch, cnt, 1234u + micro * 77u + (uint32_t)k);
+                run_opt_step(w_off, blk_off, cnt, 1e-3f, 0.02f, 0.9f, 0.95f, 1.5f, 1.2f, 4242u, micro == 0, micro == 1, 0.5f);
+                opt_drain();
+            }
+            if (mode == 0) grab(wA, sA, mA); else grab(wB, sB, mB);
+            put(w0, s0, m0);
+        }
+        for (size_t i = 0; i < wbytes; i++) diff += wA[i] != wB[i];
+        for (size_t i = 0; i < sbytes; i++) diff += sA[i] != sB[i];
+        for (size_t i = 0; i < hm; i++) diff += mA[i] != mB[i];
+        size_t moved = 0; for (size_t i = 0; i < wbytes; i++) moved += wA[i] != w0[i];
+        if (moved == 0) fails++; // the update must actually change the weights
+    }
+    g_opt_overlap = saved_overlap;
+    if (diff != 0) fails++;
+    *out_bytes_diff = diff;
+    return fails;
+}
+
+EXPORT void cosmic_gpu_set_opt_overlap(int on) { g_opt_overlap = on ? 1 : 0; }
+
 // Sequence packing: h_lpos = position of every token inside its own example (B*T values, 0 = an example starts
 // here), or NULL to switch packing off (one example per row, state reset only at t = 0).
 EXPORT void cosmic_gpu_set_packing(const uint16_t* h_lpos) {
@@ -2350,6 +2484,7 @@ EXPORT float cosmic_gpu_train_micro_step(
 
     float h_loss = 0.0f;
     int hr = 0, hw = 0;
+    opt_drain();
     CUDA_CHECK(cudaMemcpy(&h_loss, G.d_loss, sizeof(float), cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(&hr, G.d_recalls, sizeof(int), cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(&hw, G.d_wipes, sizeof(int), cudaMemcpyDeviceToHost));
@@ -2464,6 +2599,7 @@ static int stream_f2h(FILE* fp, void* h_ptr, size_t total_bytes) {
 }
 
 EXPORT int cosmic_gpu_save_ckpt(const char* path) {
+    opt_drain();
     FILE* fp = fopen(path, "wb");
     if (!fp) return -1;
     CUDA_CHECK(cudaDeviceSynchronize());
@@ -2507,6 +2643,7 @@ EXPORT int cosmic_gpu_save_ckpt(const char* path) {
 }
 
 EXPORT int cosmic_gpu_load_ckpt(const char* path) {
+    opt_drain();
     FILE* fp = fopen(path, "rb");
     if (!fp) return -1;
     uint32_t hdr[12];
@@ -2564,6 +2701,7 @@ static inline uint16_t f32_to_bf16_bits(float f) {
 }
 
 EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rmse, double* out_mb) {
+    opt_drain();
     if (G.SLOTS_M > 0) return -9; // codebook format does not record Cosmic Attention slots yet
     if (bits != 4 && bits != 2) bits = 4;
     int K = (bits == 4) ? 16 : 4;

@@ -1,0 +1,213 @@
+{
+ "trace": "prof\\v2_4b_overlap.sqlite",
+ "window_ms": 171297.0,
+ "micro_steps": 140,
+ "ms_per_micro_step": 1223.5,
+ "gpu_busy_pct": 93.2,
+ "gpu_idle_pct": 6.8,
+ "breakdown": [
+  {
+   "what": "matmuls (cuBLAS GEMM)",
+   "ms_per_micro": 246.61,
+   "pct_of_window": 20.2,
+   "calls_per_micro": 2320.3
+  },
+  {
+   "what": "optimizer (Cosmic Optimizer v4)",
+   "ms_per_micro": 147.26,
+   "pct_of_window": 12.0,
+   "calls_per_micro": 1218.2
+  },
+  {
+   "what": "INT8 expert dequant",
+   "ms_per_micro": 141.18,
+   "pct_of_window": 11.5,
+   "calls_per_micro": 2583.1
+  },
+  {
+   "what": "casts / adds / other elementwise",
+   "ms_per_micro": 125.4,
+   "pct_of_window": 10.2,
+   "calls_per_micro": 2400.9
+  },
+  {
+   "what": "memory recurrence (Scoped Attention + grid + WIPE)",
+   "ms_per_micro": 45.69,
+   "pct_of_window": 3.7,
+   "calls_per_micro": 71.7
+  },
+  {
+   "what": "MoE routing / gather / scatter",
+   "ms_per_micro": 26.22,
+   "pct_of_window": 2.1,
+   "calls_per_micro": 2706.5
+  },
+  {
+   "what": "knowledge.rs",
+   "ms_per_micro": 24.06,
+   "pct_of_window": 2.0,
+   "calls_per_micro": 71.7
+  },
+  {
+   "what": "SwiGLU",
+   "ms_per_micro": 23.85,
+   "pct_of_window": 1.9,
+   "calls_per_micro": 1291.5
+  },
+  {
+   "what": "RMSNorm",
+   "ms_per_micro": 18.17,
+   "pct_of_window": 1.5,
+   "calls_per_micro": 187.0
+  },
+  {
+   "what": "embedding",
+   "ms_per_micro": 0.84,
+   "pct_of_window": 0.1,
+   "calls_per_micro": 3.6
+  },
+  {
+   "what": "loss (fused CE)",
+   "ms_per_micro": 0.49,
+   "pct_of_window": 0.0,
+   "calls_per_micro": 1.6
+  },
+  {
+   "what": "copy device->host",
+   "ms_per_micro": 255.47,
+   "pct_of_window": 20.9,
+   "calls_per_micro": 3749.8
+  },
+  {
+   "what": "copy host->device",
+   "ms_per_micro": 254.83,
+   "pct_of_window": 20.8,
+   "calls_per_micro": 3710.4
+  },
+  {
+   "what": "copy device->device",
+   "ms_per_micro": 3.97,
+   "pct_of_window": 0.3,
+   "calls_per_micro": 115.1
+  }
+ ],
+ "copies": [
+  {
+   "direction": "device->host",
+   "mb_per_micro": 3162.5,
+   "gb_per_s": 12.98,
+   "calls_per_micro": 3749.8
+  },
+  {
+   "direction": "host->device",
+   "mb_per_micro": 3162.1,
+   "gb_per_s": 13.01,
+   "calls_per_micro": 3710.4
+  },
+  {
+   "direction": "device->device",
+   "mb_per_micro": 1376.6,
+   "gb_per_s": 363.34,
+   "calls_per_micro": 115.1
+  }
+ ],
+ "host_blocking_calls": [
+  {
+   "api": "cudaMemcpy_v3020",
+   "per_micro": 266.4,
+   "ms_per_micro": 952.97
+  },
+  {
+   "api": "cudaStreamSynchronize_v3020",
+   "per_micro": 1.0,
+   "ms_per_micro": 40.64
+  },
+  {
+   "api": "cudaMemset_v3020",
+   "per_micro": 169.0,
+   "ms_per_micro": 2.17
+  },
+  {
+   "api": "cudaDeviceSynchronize_v3020",
+   "per_micro": 0.1,
+   "ms_per_micro": 0.02
+  }
+ ],
+ "top_kernels": [
+  {
+   "name": "dequant_block64_i8_to_bf16_kernel",
+   "ms_per_micro": 141.18,
+   "calls_per_micro": 2583.1
+  },
+  {
+   "name": "cosmic_optimizer_v4_i8w_block64_kernel",
+   "ms_per_micro": 139.76,
+   "calls_per_micro": 1072.1
+  },
+  {
+   "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_tn",
+   "ms_per_micro": 113.78,
+   "calls_per_micro": 597.7
+  },
+  {
+   "name": "linear_fwd_bf16_row_invariant_kernel",
+   "ms_per_micro": 85.1,
+   "calls_per_micro": 15.2
+  },
+  {
+   "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_nt",
+   "ms_per_micro": 50.39,
+   "calls_per_micro": 398.5
+  },
+  {
+   "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_nn",
+   "ms_per_micro": 47.19,
+   "calls_per_micro": 239.2
+  },
+  {
+   "name": "cosmic_memory_fwd_fused_kernel",
+   "ms_per_micro": 24.14,
+   "calls_per_micro": 51.7
+  },
+  {
+   "name": "cosmic_memory_bwd_fused_kernel",
+   "ms_per_micro": 21.55,
+   "calls_per_micro": 20.0
+  },
+  {
+   "name": "Kernel2",
+   "ms_per_micro": 18.11,
+   "calls_per_micro": 1284.2
+  },
+  {
+   "name": "knowledge_surgical_fwd_bf16_kernel",
+   "ms_per_micro": 15.82,
+   "calls_per_micro": 51.7
+  },
+  {
+   "name": "swiglu_fwd_bf16_kernel",
+   "ms_per_micro": 13.62,
+   "calls_per_micro": 934.2
+  },
+  {
+   "name": "fp32_to_bf16_kernel",
+   "ms_per_micro": 10.59,
+   "calls_per_micro": 836.7
+  },
+  {
+   "name": "swiglu_bwd_kernel",
+   "ms_per_micro": 10.23,
+   "calls_per_micro": 357.4
+  },
+  {
+   "name": "add_inplace_kernel",
+   "ms_per_micro": 9.2,
+   "calls_per_micro": 103.4
+  },
+  {
+   "name": "knowledge_surgical_bwd_kernel",
+   "ms_per_micro": 8.24,
+   "calls_per_micro": 20.0
+  }
+ ]
+}

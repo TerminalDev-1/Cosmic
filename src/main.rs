@@ -652,6 +652,17 @@ fn run_knowledge_selftest() {
         );
         assert!(fails == 0, "sequence packing self-test FAILED");
     }
+    {
+        let (mut diff, mut chunks) = (0i64, 0i32);
+        let fails = unsafe { gpu_ffi::cosmic_gpu_opt_overlap_selftest(&mut diff, &mut chunks) };
+        if chunks > 0 {
+            println!(
+                "  [{}] OPTIMIZER OVERLAP  | serial vs overlapped update: {} differing bytes (largest tensor in {} chunks) | failed checks={}",
+                if fails == 0 { "PASS" } else { "FAIL" }, diff, chunks, fails
+            );
+            assert!(fails == 0, "optimizer overlap self-test FAILED");
+        }
+    }
     let m = SLOTS_M.load(std::sync::atomic::Ordering::Relaxed);
     if m > 0 {
         let s = SLOTS_S.load(std::sync::atomic::Ordering::Relaxed);
@@ -792,6 +803,8 @@ fn main() {
     let kn_upgrade_flag = args.iter().any(|a| a == "--kn-upgrade");
     let needle_flag = args.iter().any(|a| a == "--needle");
     PACK.store(args.iter().any(|a| a == "--pack"), std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "gpu")]
+    if args.iter().any(|a| a == "--no-opt-overlap") { unsafe { gpu_ffi::cosmic_gpu_set_opt_overlap(0); } }
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -811,7 +824,7 @@ fn main() {
     let mut i = 1usize;
     while i < args.len() {
         if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" || args[i] == "--aligned"
-            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" || args[i] == "--pack" {
+            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" || args[i] == "--pack" || args[i] == "--no-opt-overlap" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();

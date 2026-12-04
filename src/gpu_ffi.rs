@@ -63,6 +63,10 @@ extern "C" {
     pub fn cosmic_gpu_set_slots(m: i32, s: i32);
     /// Self-test of the Cosmic Attention kernels (CPU reference + finite differences); returns failed checks.
     pub fn cosmic_gpu_slots_selftest(m: i32, s: i32, out_fwd_err: *mut f32, out_bwd_err: *mut f32) -> i32;
+    /// Optimizer overlap switch (1 = chunked multi-stream PCIe overlap, 0 = old serial path).
+    pub fn cosmic_gpu_set_opt_overlap(on: i32);
+    /// Serial vs overlapped optimizer update on real tensors; returns failed checks (pinned-RAM optimizer only).
+    pub fn cosmic_gpu_opt_overlap_selftest(out_bytes_diff: *mut i64, out_chunks: *mut i32) -> i32;
     /// Sequence packing: per-token position inside its own example (B*T values, 0 = example start), or null = off.
     pub fn cosmic_gpu_set_packing(h_lpos: *const u16);
     /// Packed row vs one-example-per-row equality test of every state kernel; returns failed checks.
