@@ -223,7 +223,38 @@ of `CUBLAS_COMPUTE_32F_PEDANTIC`. **VRAM unchanged.**
 
 The 4B gains less than the 50M because its next wall is the optimizer PCIe round trip (step 2).
 
-Updated order: **0b** forward GEMMs on Tensor Cores (one line, verify loss parity) -> **1** packing -> **2** overlap
+### Step 1 result: sequence packing (2026-12-04, `--pack`, `run_pack_ab.bat`)
+
+`--pack` (with `--aligned`) fills each training row with whole examples back to back. Every kernel that carries
+state along the row now takes the token's position inside its own example and resets at each example start:
+embedding conv5 (fwd + both grads), memory recurrence + WIPE (fwd + bwd, WIPE timing on the local position),
+`knowledge.rs` (lookup table cleared, both lookups) and Cosmic Attention slots (fwd + chunk-replay bwd). Examples
+that do not fit go to the front of the next row, so none is dropped. Evals stay one example per row, so val
+numbers are comparable with unpacked runs. **VRAM unchanged** (one `uint16` per token).
+
+**QA (runs at the start of every GPU run):** the same three examples packed in one row vs each in its own row:
+every forward output and gradient matches to `1.4e-8`; the packed row *without* the resets differs by `5.2`, so
+the test does see a leak; WIPE fires inside each example. Causality QA passes (`past_diff = 0`, 50M and 4B).
+
+| A/B, 150 s each, from scratch, same seed | Unpacked | Packed |
+| :--- | :---: | :---: |
+| 50M (`--batch 16 --seq 512`, `cosmic_omni_v6`): real tokens in the rows | `73.0%` | `90.5%` |
+| 50M: real tok/s | `31,800` | **`39,201` (+23%)** |
+| 50M: final val BPC (256 fixed examples) | `0.2424` | **`0.2052`** |
+| 4B (`--batch 2 --seq 1024 --accum 4`, `cosmic_omni_v5`): real tokens in the rows | `47.4%` | `86.5%` |
+| 4B: real tok/s | `658` | **`1,604` (2.44x)** |
+| 4B: final val BPC (64 fixed examples, 26 vs 35 steps) | `3.4371` | **`3.3108`** |
+| VRAM | `2.51 GB` / `5.78 GB` | `2.51 GB` / `5.78 GB` |
+
+Honest notes: the fill ratio alone explains `1.83x` of the 4B gain; the rest is a higher raw speed (`1,856` vs
+`1,388` tok/s) that I have not pinned down yet (likely fewer experts touched per micro-step early in training,
+which skips their optimizer copies), so it should not be counted on. 150 s from scratch is very early training;
+the loss gap is directional, the real-token gain is the solid number.
+
+Measured progress on the 4B since the profile: `~550` real tok/s (old engine, unpacked) -> **`1,604`** real tok/s,
+same VRAM.
+
+Updated order: **0b** forward GEMMs on Tensor Cores (done) -> **1** packing (done) -> **2** overlap
 the optimizer traffic -> **3** MoE host syncs -> **4** Space Quantization.
 
 ## Open questions

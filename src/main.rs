@@ -89,6 +89,43 @@ static EVAL_EXAMPLES: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 // --slots M / --slot-dim S: Cosmic Attention (Cosmic V2) memory slots per layer. 0 = off (exact v0.7 model).
 static SLOTS_M: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static SLOTS_S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(64);
+// --pack: sequence packing in --aligned training (several examples per row, every carried state reset at each
+// example start). Evals stay one example per row, so val numbers remain comparable with unpacked runs.
+static PACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fills one row with whole examples back to back (packing). `pending` keeps examples that did not fit, so they
+/// open the next row: every drawn example is trained, none is dropped or truncated (except one longer than the
+/// row, which is cut exactly as in unpacked mode). Returns the number of real (non-padding) positions.
+#[cfg(feature = "gpu")]
+fn fill_packed_row(
+    sft: &[(usize, Vec<u16>)], rng: &mut Rng, pending: &mut std::collections::VecDeque<usize>, t: usize,
+    idx: &mut [u16], tgt: &mut [u16], lpos: &mut [u16],
+) -> usize {
+    idx.fill(0);
+    tgt.fill(0xFFFFu16);
+    let mut off = 0usize;
+    let mut misses = 0usize;
+    let mut from_pending = pending.len();
+    while off < t && misses < 8 {
+        let e = if from_pending > 0 { from_pending -= 1; pending.pop_front().unwrap() } else { rng.usize_range(sft.len()) };
+        let (p_len, full) = &sft[e];
+        let occ = full.len().saturating_sub(1);
+        if off > 0 && off + occ > t {
+            pending.push_back(e);
+            misses += 1;
+            continue;
+        }
+        let take = occ.min(t - off);
+        for pos in 0..take {
+            idx[off + pos] = full[pos];
+            lpos[off + pos] = pos as u16;
+            if pos + 1 >= *p_len { tgt[off + pos] = full[pos + 1]; }
+        }
+        off += take;
+    }
+    for (k, p) in (off..t).enumerate() { lpos[p] = k as u16; } // padding tail: its own (masked) segment
+    off
+}
 
 #[cfg(feature = "gpu")]
 fn apply_slots() -> (usize, usize) {
@@ -346,6 +383,10 @@ fn run_gpu_mode(
 
     let mut h_idx = vec![0u16; n];
     let mut h_tgt = vec![0u16; n];
+    let mut h_lpos = vec![0u16; n];
+    let pack = PACK.load(std::sync::atomic::Ordering::Relaxed);
+    let mut pending: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut real_toks = 0u64; // non-padding positions trained on (aligned mode)
 
     let use_sft = !sft_train.is_empty();
     // Fixed evaluation order: one seeded permutation of the val set, so every eval (running, final, 4-bit,
@@ -384,6 +425,9 @@ fn run_gpu_mode(
             "  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss ({} train / {} val examples)",
             sft_train.len(), sft_val.len()
         );
+        if pack {
+            println!("  [PACKING] several examples per training row, every state reset at each example start (evals stay one example per row)");
+        }
     }
 
     let eval_full = EVAL_EXAMPLES.load(std::sync::atomic::Ordering::Relaxed);
@@ -416,9 +460,13 @@ fn run_gpu_mode(
         let mut tr_bpt_sum = 0.0f32;
         for micro in 0..accum {
             for bi in 0..b {
-                if use_sft {
+                if use_sft && pack {
+                    real_toks += fill_packed_row(sft_train, &mut rng, &mut pending, t,
+                        &mut h_idx[bi * t..(bi + 1) * t], &mut h_tgt[bi * t..(bi + 1) * t], &mut h_lpos[bi * t..(bi + 1) * t]) as u64;
+                } else if use_sft {
                     let ex = &sft_train[rng.usize_range(sft_train.len())];
                     fill_sft_slot(ex, t, &mut h_idx[bi * t..(bi + 1) * t], &mut h_tgt[bi * t..(bi + 1) * t]);
+                    real_toks += ex.1.len().saturating_sub(1).min(t) as u64;
                 } else {
                     let s = rng.usize_range(max_tr);
                     h_idx[bi * t..(bi + 1) * t].copy_from_slice(&train_ids[s..s + t]);
@@ -427,12 +475,14 @@ fn run_gpu_mode(
             }
             let mut rec = 0i32;
             let mut wip = 0i32;
+            if use_sft && pack { unsafe { gpu_ffi::cosmic_gpu_set_packing(h_lpos.as_ptr()); } }
             tr_bpt_sum += unsafe {
                 gpu_ffi::cosmic_gpu_train_micro_step(
                     h_idx.as_ptr(), h_tgt.as_ptr(), lr, 0.02,
                     micro as i32, accum as i32, &mut rec, &mut wip,
                 )
             };
+            if use_sft && pack { unsafe { gpu_ffi::cosmic_gpu_set_packing(std::ptr::null()); } }
             total_toks += n as u64;
             total_recalls += rec as u64;
             total_wipes += wip as u64;
@@ -446,9 +496,10 @@ fn run_gpu_mode(
             let tps = (total_toks as f64) / el;
             let cps = tps * chars_per_tok;
             let vbpt = eval_gpu(EVAL_RUNNING, &mut h_idx, &mut h_tgt);
+            let fill = if use_sft { format!(" | real {:.0} tok/s ({:.1}% of rows)", real_toks as f64 / el, 100.0 * real_toks as f64 / total_toks.max(1) as f64) } else { String::new() };
             println!(
-                "  [Cosmic v0.7 {}] t={:5.2}m | step={:4} | lr={:.2e} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
-                preset, tot_m, step, lr, tps, cps, tr_bpt as f64 / chars_per_tok, vbpt as f64 / chars_per_tok, total_recalls / 1_000, total_wipes
+                "  [Cosmic v0.7 {}] t={:5.2}m | step={:4} | lr={:.2e} | {:6.0} tok/s ({:7.0} chars/s!){} | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
+                preset, tot_m, step, lr, tps, cps, fill, tr_bpt as f64 / chars_per_tok, vbpt as f64 / chars_per_tok, total_recalls / 1_000, total_wipes
             );
             let _ = std::io::stdout().flush();
             next_log += log_every;
@@ -493,6 +544,11 @@ fn run_gpu_mode(
         "\n>>> [Cosmic v0.7 {} | {}] DONE @ {:.2}m | {} steps | {:.2}M toks ({:.0} tok/s = {:.0} chars/s!) | FINAL val_BPC = {:.4} | VRAM = {:.1} MB ({:.2} GB)",
         preset.to_uppercase(), moe_tag, total_sec / 60.0, step, total_toks as f64 / 1e6, avg_tps, avg_cps, final_bpc, vram_mb, vram_mb / 1024.0
     );
+    if use_sft {
+        println!("  [REAL TOKENS] {:.2}M non-padding tokens trained = {:.0} real tok/s ({:.1}% of row positions){}",
+            real_toks as f64 / 1e6, real_toks as f64 / total_sec, 100.0 * real_toks as f64 / total_toks.max(1) as f64,
+            if pack { " | packed" } else { "" });
+    }
 
     if !save_path.is_empty() {
         let save_tmp = format!("{}.tmp", save_path);
@@ -585,6 +641,16 @@ fn run_knowledge_selftest() {
             if fails == 0 { "PASS" } else { "FAIL" }, name, hits, fe, be, fails
         );
         assert!(fails == 0, "knowledge.rs kernel self-test FAILED ({})", name);
+    }
+    {
+        let mut err = [0.0f32; 2];
+        let mut wipes = 0i32;
+        let fails = unsafe { gpu_ffi::cosmic_gpu_pack_selftest(err.as_mut_ptr(), &mut wipes) };
+        println!(
+            "  [{}] PACKING RESETS     | packed row vs one example per row: max err={:.2e} | without resets={:.2e} (leak visible) | WIPEs={} | failed checks={}",
+            if fails == 0 { "PASS" } else { "FAIL" }, err[0], err[1], wipes, fails
+        );
+        assert!(fails == 0, "sequence packing self-test FAILED");
     }
     let m = SLOTS_M.load(std::sync::atomic::Ordering::Relaxed);
     if m > 0 {
@@ -725,6 +791,7 @@ fn main() {
     let kn_legacy_flag = args.iter().any(|a| a == "--kn-legacy");
     let kn_upgrade_flag = args.iter().any(|a| a == "--kn-upgrade");
     let needle_flag = args.iter().any(|a| a == "--needle");
+    PACK.store(args.iter().any(|a| a == "--pack"), std::sync::atomic::Ordering::Relaxed);
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -744,7 +811,7 @@ fn main() {
     let mut i = 1usize;
     while i < args.len() {
         if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" || args[i] == "--aligned"
-            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" {
+            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" || args[i] == "--pack" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();

@@ -63,6 +63,11 @@ extern "C" {
     pub fn cosmic_gpu_set_slots(m: i32, s: i32);
     /// Self-test of the Cosmic Attention kernels (CPU reference + finite differences); returns failed checks.
     pub fn cosmic_gpu_slots_selftest(m: i32, s: i32, out_fwd_err: *mut f32, out_bwd_err: *mut f32) -> i32;
+    /// Sequence packing: per-token position inside its own example (B*T values, 0 = example start), or null = off.
+    pub fn cosmic_gpu_set_packing(h_lpos: *const u16);
+    /// Packed row vs one-example-per-row equality test of every state kernel; returns failed checks.
+    /// out_err[0] = worst mismatch with resets, out_err[1] = mismatch without resets (must be large).
+    pub fn cosmic_gpu_pack_selftest(out_err: *mut f32, out_wipes: *mut i32) -> i32;
     /// Greedy argmax exact-match accuracy over unmasked targets of one batch.
     pub fn cosmic_gpu_eval_accuracy(
         h_idx: *const u16,

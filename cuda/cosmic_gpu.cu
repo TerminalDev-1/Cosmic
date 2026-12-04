@@ -25,6 +25,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <vector>
 
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
@@ -167,15 +168,17 @@ __global__ void dequant_block64_i8_to_bf16_kernel(
 // ---------------------------------------------------------------------------
 __global__ void emb_fwd_kernel(
     const uint16_t* __restrict__ idx, const __nv_bfloat16* __restrict__ emb,
-    const __nv_bfloat16* __restrict__ conv5, float* __restrict__ out, int B, int T, int D
+    const __nv_bfloat16* __restrict__ conv5, float* __restrict__ out, int B, int T, int D,
+    const uint16_t* __restrict__ lpos
 ) {
     int n = blockIdx.x * blockDim.x + threadIdx.x;
     if (n >= B * T * D) return;
     int d = n % D, bt = n / D, t = bt % T, b = bt / T;
+    int lt = lpos ? (int)lpos[bt] : t; // position inside its own example (packing): never look across a boundary
     float s = 0.0f;
     #pragma unroll
     for (int k = 0; k < 5; k++) {
-        if (t >= k) {
+        if (lt >= k) {
             int tok = (int)idx[b * T + (t - k)];
             s += __bfloat162float(conv5[k * D + d]) * __bfloat162float(emb[(size_t)tok * D + d]);
         }
@@ -185,7 +188,7 @@ __global__ void emb_fwd_kernel(
 
 __global__ void emb_bwd_w_kernel(
     const float* __restrict__ dout, const uint16_t* __restrict__ idx, const __nv_bfloat16* __restrict__ emb,
-    float* __restrict__ dconv5, int B, int T, int D
+    float* __restrict__ dconv5, int B, int T, int D, const uint16_t* __restrict__ lpos
 ) {
     int kd = blockIdx.x;
     int k = kd / D, d = kd % D;
@@ -194,7 +197,8 @@ __global__ void emb_bwd_w_kernel(
     int N = B * T;
     for (int bt = threadIdx.x; bt < N; bt += 256) {
         int t = bt % T;
-        if (t >= k) {
+        int lt = lpos ? (int)lpos[bt] : t;
+        if (lt >= k) {
             int b = bt / T;
             int tok = (int)idx[b * T + (t - k)];
             acc += dout[(size_t)bt * D + d] * __bfloat162float(emb[(size_t)tok * D + d]);
@@ -208,7 +212,7 @@ __global__ void emb_bwd_w_kernel(
 
 __global__ void emb_bwd_emb_kernel(
     const float* __restrict__ dout, const uint16_t* __restrict__ idx, const __nv_bfloat16* __restrict__ conv5,
-    float* __restrict__ demb, int B, int T, int D
+    float* __restrict__ demb, int B, int T, int D, const uint16_t* __restrict__ lpos
 ) {
     int n = blockIdx.x * blockDim.x + threadIdx.x;
     if (n >= B * T * D) return;
@@ -217,7 +221,8 @@ __global__ void emb_bwd_emb_kernel(
     float acc = 0.0f;
     #pragma unroll
     for (int k = 0; k < 5; k++) {
-        if (t + k < T) acc += dout[(size_t)(b * T + t + k) * D + d] * __bfloat162float(conv5[k * D + d]);
+        // output t+k used this token only if t+k is still in the same example (its local position >= k)
+        if (t + k < T && (!lpos || (int)lpos[b * T + t + k] >= k)) acc += dout[(size_t)(b * T + t + k) * D + d] * __bfloat162float(conv5[k * D + d]);
     }
     atomicAdd(&demb[(size_t)tok * D + d], acc);
 }
@@ -293,7 +298,7 @@ __device__ __forceinline__ float channel_decay(int d, int D) {
 
 __global__ void cosmic_memory_fwd_fused_kernel(
     const float* __restrict__ ug, __nv_bfloat16* __restrict__ mem_out_bf16,
-    int* __restrict__ wipe_counter, int B, int T, int D
+    int* __restrict__ wipe_counter, int B, int T, int D, const uint16_t* __restrict__ lpos
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= B * D) return;
@@ -307,6 +312,8 @@ __global__ void cosmic_memory_fwd_fused_kernel(
 
     for (int t = 0; t < T; t++) {
         size_t row = row_base + (size_t)t;
+        int lt = lpos ? (int)lpos[row] : t;
+        if (lt == 0) state = 0.0f; // new example: state starts from zero, exactly as at t = 0
         float u = ug[row * (2 * D) + d];
         float g_in = ug[row * (2 * D) + D + d];
         float g = 1.0f / (1.0f + expf(-g_in));
@@ -314,7 +321,7 @@ __global__ void cosmic_memory_fwd_fused_kernel(
         float forget = base_forget * (0.25f + 1.75f * g);
         float a = fmaxf(0.0f, 1.0f - forget);
         state = a * state + (1.0f - a) * u;
-        if ((t & 127) == 127 && fabsf(state) > 3.5f) {
+        if ((lt & 127) == 127 && fabsf(state) > 3.5f) {
             state *= 0.65f;
             local_wipes++;
         }
@@ -332,7 +339,7 @@ __global__ void cosmic_memory_fwd_fused_kernel(
 __global__ void cosmic_memory_bwd_fused_kernel(
     const float* __restrict__ dmem, const float* __restrict__ ug,
     float* __restrict__ state_f32, float* __restrict__ dug,
-    int B, int T, int D
+    int B, int T, int D, const uint16_t* __restrict__ lpos
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= B * D) return;
@@ -344,13 +351,15 @@ __global__ void cosmic_memory_bwd_fused_kernel(
     float state = 0.0f;
     for (int t = 0; t < T; t++) {
         size_t row = row_base + (size_t)t;
+        int lt = lpos ? (int)lpos[row] : t;
+        if (lt == 0) state = 0.0f;
         float u = ug[row * (2 * D) + d];
         float g_in = ug[row * (2 * D) + D + d];
         float g = 1.0f / (1.0f + expf(-g_in));
         float forget = base_forget * (0.25f + 1.75f * g);
         float a = fmaxf(0.0f, 1.0f - forget);
         state = a * state + (1.0f - a) * u;
-        if ((t & 127) == 127 && fabsf(state) > 3.5f) state *= 0.65f;
+        if ((lt & 127) == 127 && fabsf(state) > 3.5f) state *= 0.65f;
         state_f32[row * D + d] = state;
     }
 
@@ -363,14 +372,15 @@ __global__ void cosmic_memory_bwd_fused_kernel(
         float g = 1.0f / (1.0f + expf(-g_in));
         float forget = base_forget * (0.25f + 1.75f * g);
         float a = fmaxf(0.0f, 1.0f - forget);
-        float s_prev = (t > 0) ? state_f32[(row - 1) * D + d] : 0.0f;
+        int lt = lpos ? (int)lpos[row] : t;
+        float s_prev = (lt > 0) ? state_f32[(row - 1) * D + d] : 0.0f;
         float pre = a * s_prev + (1.0f - a) * u;
-        if ((t & 127) == 127 && fabsf(pre) > 3.5f) dstate *= 0.65f; // d s_t / d pre_t = c_t
+        if ((lt & 127) == 127 && fabsf(pre) > 3.5f) dstate *= 0.65f; // d s_t / d pre_t = c_t
         dug[row * (2 * D) + d] = dstate * (1.0f - a);
         float da = dstate * (s_prev - u);
         float dg = (forget < 1.0f) ? (da * (-1.75f * base_forget)) : 0.0f;
         dug[row * (2 * D) + D + d] = dg * g * (1.0f - g);
-        dstate *= a;
+        dstate = (lt == 0) ? 0.0f : dstate * a; // nothing flows back into the previous example
     }
 }
 
@@ -390,12 +400,12 @@ __global__ void cosmic_memory_bwd_fused_kernel(
 // overwrite s_lp for step t+1 while threads in other warps are still reading it for step t.
 static int g_kn_legacy = 0;
 
-__device__ __forceinline__ int kn_lookup_step(int16_t* key_pos, const uint16_t* idx_b, int t, int legacy) {
+__device__ __forceinline__ int kn_lookup_step(int16_t* key_pos, const uint16_t* idx_b, int t, int lt, int legacy) {
     int tok = (int)idx_b[t];
     int lp = (tok < KN_MAX_VOCAB) ? (int)key_pos[tok] : -1;
     if (legacy) {
         if (tok < KN_MAX_VOCAB) key_pos[tok] = (int16_t)t;
-    } else if (t > 0) {
+    } else if (lt > 0) {
         int prev = (int)idx_b[t - 1];
         if (prev < KN_MAX_VOCAB) key_pos[prev] = (int16_t)t;
     }
@@ -405,7 +415,7 @@ __device__ __forceinline__ int kn_lookup_step(int16_t* key_pos, const uint16_t* 
 __global__ void knowledge_surgical_fwd_bf16_kernel(
     const uint16_t* __restrict__ idx, const float* __restrict__ role_in,
     __nv_bfloat16* __restrict__ kn_out_bf16, int* __restrict__ recall_counter,
-    int B, int T, int KN_D, int legacy
+    int B, int T, int KN_D, int legacy, const uint16_t* __restrict__ lpos
 ) {
     int b = blockIdx.x;
     int d = threadIdx.x;
@@ -419,8 +429,13 @@ __global__ void knowledge_surgical_fwd_bf16_kernel(
     int local_hits = 0;
     size_t b_off = (size_t)b * T;
     for (int t = 0; t < T; t++) {
+        int lt = lpos ? (int)lpos[b_off + t] : t;
+        if (lt == 0 && t > 0) { // new example: forget every earlier position (block-uniform branch)
+            for (int i = d; i < KN_MAX_VOCAB; i += KN_D) key_pos[i] = -1;
+            __syncthreads();
+        }
         if (d == 0) {
-            int lp = kn_lookup_step(key_pos, idx + b_off, t, legacy);
+            int lp = kn_lookup_step(key_pos, idx + b_off, t, lt, legacy);
             s_lp = lp;
             if (lp >= 0) local_hits++;
         }
@@ -440,7 +455,7 @@ __global__ void knowledge_surgical_fwd_bf16_kernel(
 
 __global__ void knowledge_surgical_bwd_kernel(
     const uint16_t* __restrict__ idx, const float* __restrict__ dkn_out,
-    float* __restrict__ drole_in, int B, int T, int KN_D, int legacy
+    float* __restrict__ drole_in, int B, int T, int KN_D, int legacy, const uint16_t* __restrict__ lpos
 ) {
     int b = blockIdx.x;
     int d = threadIdx.x;
@@ -454,7 +469,12 @@ __global__ void knowledge_surgical_bwd_kernel(
     __syncthreads();
 
     for (int t = 0; t < T; t++) {
-        if (d == 0) s_lp = kn_lookup_step(key_pos, idx + b_off, t, legacy);
+        int lt = lpos ? (int)lpos[b_off + t] : t;
+        if (lt == 0 && t > 0) {
+            for (int i = d; i < KN_MAX_VOCAB; i += KN_D) key_pos[i] = -1;
+            __syncthreads();
+        }
+        if (d == 0) s_lp = kn_lookup_step(key_pos, idx + b_off, t, lt, legacy);
         __syncthreads();
         int lp = s_lp;
         if (lp >= 0) {
@@ -552,7 +572,8 @@ __device__ void slot_fwd_step(const float* __restrict__ pt, float* K, float* V, 
 
 // Forward over the whole sequence. P = 3S + 1 + M. state: B x 2MS scratch.
 __global__ void cosmic_slots_fwd_kernel(const float* __restrict__ proj, __nv_bfloat16* __restrict__ r_bf16,
-                                        float* __restrict__ r_f32, float* __restrict__ state, int T, int M, int S) {
+                                        float* __restrict__ r_f32, float* __restrict__ state, int T, int M, int S,
+                                        const uint16_t* __restrict__ lpos) {
     extern __shared__ float sh[];
     int b = blockIdx.x, P = 3 * S + 1 + M;
     float* K = state + (size_t)b * 2 * M * S;
@@ -561,6 +582,10 @@ __global__ void cosmic_slots_fwd_kernel(const float* __restrict__ proj, __nv_bfl
     __syncthreads();
     for (int t = 0; t < T; t++) {
         size_t row = (size_t)b * T + t;
+        if (t > 0 && lpos && lpos[row] == 0) { // new example: empty slots, exactly as at t = 0
+            for (int e = threadIdx.x; e < M * S; e += blockDim.x) { K[e] = 0.0f; V[e] = 0.0f; }
+            __syncthreads();
+        }
         slot_fwd_step(proj + row * P, K, V, sh, r_f32 ? r_f32 + row * S : NULL, r_bf16 ? r_bf16 + row * S : NULL, M, S);
     }
 }
@@ -570,7 +595,8 @@ __global__ void cosmic_slots_fwd_kernel(const float* __restrict__ proj, __nv_bfl
 //   snap nch x 2MS (state at each chunk start), cbuf SLOT_CHUNK x 2MS (state BEFORE each step of a chunk).
 __global__ void cosmic_slots_bwd_kernel(const float* __restrict__ proj, const float* __restrict__ dr,
                                         float* __restrict__ dproj, float* __restrict__ state, float* __restrict__ dstate,
-                                        float* __restrict__ snap, float* __restrict__ cbuf, int T, int M, int S) {
+                                        float* __restrict__ snap, float* __restrict__ cbuf, int T, int M, int S,
+                                        const uint16_t* __restrict__ lpos) {
     extern __shared__ float sh[];
     int b = blockIdx.x, P = 3 * S + 1 + M, MS = M * S;
     int tid = threadIdx.x, nth = blockDim.x, lane = tid & 31, warp = tid >> 5, nw = nth >> 5;
@@ -587,6 +613,10 @@ __global__ void cosmic_slots_bwd_kernel(const float* __restrict__ proj, const fl
     for (int e = tid; e < MS; e += nth) { K[e] = 0.0f; V[e] = 0.0f; dK[e] = 0.0f; dV[e] = 0.0f; }
     __syncthreads();
     for (int t = 0; t < T; t++) {
+        if (t > 0 && lpos && lpos[(size_t)b * T + t] == 0) {
+            for (int e = tid; e < 2 * MS; e += nth) K[e] = 0.0f; // K and V
+            __syncthreads();
+        }
         if (t % SLOT_CHUNK == 0) {
             float* dst = sn + (size_t)(t / SLOT_CHUNK) * 2 * MS;
             for (int e = tid; e < 2 * MS; e += nth) dst[e] = K[e]; // K and V are contiguous
@@ -606,6 +636,10 @@ __global__ void cosmic_slots_bwd_kernel(const float* __restrict__ proj, const fl
         for (int e = tid; e < 2 * MS; e += nth) K[e] = src[e];
         __syncthreads();
         for (int t = t0; t < t1; t++) {
+            if (t > t0 && lpos && lpos[(size_t)b * T + t] == 0) { // (the snapshot at t0 is already post-reset)
+                for (int e = tid; e < 2 * MS; e += nth) K[e] = 0.0f;
+                __syncthreads();
+            }
             float* dst = cb + (size_t)(t - t0) * 2 * MS;
             for (int e = tid; e < 2 * MS; e += nth) dst[e] = K[e];
             __syncthreads();
@@ -692,12 +726,13 @@ __global__ void cosmic_slots_bwd_kernel(const float* __restrict__ proj, const fl
                 dpt[2 * S + s] = dvw;
             }
             __syncthreads();
-            // carry the state gradient to BEFORE step t
+            // carry the state gradient to BEFORE step t (zero at an example start: that state was reset)
+            int seg0 = (t > 0 && lpos && lpos[row] == 0);
             for (int e = tid; e < MS; e += nth) {
                 int i = e / S, s = e - i * S;
                 float a = sa[i];
-                dK[e] = (1.0f - a) * dK[e] + c * sds[i] * sq[s];
-                dV[e] = (1.0f - a) * dV[e] + sp[i] * sdr[s];
+                dK[e] = seg0 ? 0.0f : (1.0f - a) * dK[e] + c * sds[i] * sq[s];
+                dV[e] = seg0 ? 0.0f : (1.0f - a) * dV[e] + sp[i] * sdr[s];
             }
             __syncthreads();
         }
@@ -1222,9 +1257,14 @@ typedef struct {
     float *d_loss;
     int *d_recalls, *d_wipes;
     uint16_t *d_idx, *d_tgt;
+    // Sequence packing: position of every token inside its own example (0 = an example starts here).
+    // Used by every kernel that carries state along the sequence, only while pack_on = 1.
+    uint16_t *d_lpos;
+    int pack_on;
 } CosmicV6Engine;
 
 static CosmicV6Engine G;
+#define LPOS() ((const uint16_t*)(G.pack_on ? G.d_lpos : NULL))
 
 // Fetch weight tensor as BF16 pointer:
 // Trunk tensors (< trunk_params) are always BF16; Expert FFNs (>= trunk_params) dequantize on-the-fly when use_int8_w=1!
@@ -1357,14 +1397,14 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
     // 1. Fused Scoped Attention v2 + 2D Grid + Native WIPE (single D -> 2D GEMM!)
     linear_fwd_bf16_in(G.h1_bf16, G.off_mem_ug[l], G.blk_mem_ug[l], G.ug_a, N, D, 2 * D);
     cosmic_memory_fwd_fused_kernel<<<(B * D + blk - 1) / blk, blk>>>(
-        G.ug_a, G.m_a_bf16, track_stats ? G.d_wipes : NULL, B, T, D);
+        G.ug_a, G.m_a_bf16, track_stats ? G.d_wipes : NULL, B, T, D, LPOS());
     linear_fwd_bf16_in(G.m_a_bf16, G.off_mem_out[l], G.blk_mem_out[l], G.t3, N, D, D);
     add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
 
     // 2. Direct-Indexed Surgical knowledge.rs v2 Archive Pull (8,192 vocab in 16 KB SRAM!)
     linear_fwd_bf16_in(G.h1_bf16, G.off_kn_in[l], G.blk_kn_in[l], G.kn_r, N, D, KN_D);
     knowledge_surgical_fwd_bf16_kernel<<<B, KN_D>>>(
-        d_idx, G.kn_r, G.kn_a_bf16, track_stats ? G.d_recalls : NULL, B, T, KN_D, g_kn_legacy);
+        d_idx, G.kn_r, G.kn_a_bf16, track_stats ? G.d_recalls : NULL, B, T, KN_D, g_kn_legacy, LPOS());
     linear_fwd_bf16_in(G.kn_a_bf16, G.off_kn_out[l], G.blk_kn_out[l], G.t3, N, KN_D, D);
     add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
 
@@ -1372,7 +1412,7 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
     if (G.SLOTS_M > 0) {
         int SM = G.SLOTS_M, SS = G.SLOTS_S, SP = G.SLOTS_P;
         linear_fwd_bf16_in(G.h1_bf16, G.off_sl_in[l], G.blk_sl_in[l], G.sl_proj, N, D, SP);
-        cosmic_slots_fwd_kernel<<<B, 256, slots_smem_bytes(SM, SS)>>>(G.sl_proj, G.sl_r_bf16, NULL, G.sl_state, T, SM, SS);
+        cosmic_slots_fwd_kernel<<<B, 256, slots_smem_bytes(SM, SS)>>>(G.sl_proj, G.sl_r_bf16, NULL, G.sl_state, T, SM, SS, LPOS());
         linear_fwd_bf16_in(G.sl_r_bf16, G.off_sl_out[l], G.blk_sl_out[l], G.t3, N, SS, D);
         add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
     }
@@ -1425,7 +1465,7 @@ static void forward_pass(int B, int T, const uint16_t* d_idx, int track_stats, i
     size_t nd = (size_t)N * D;
     const __nv_bfloat16* w_emb = get_w_bf16(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, G.w_stage_bf16);
     const __nv_bfloat16* w_c5  = get_w_bf16(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, G.w_stage2_bf16);
-    emb_fwd_kernel<<<(int)((nd + blk - 1) / blk), blk>>>(d_idx, w_emb, w_c5, G.x_cur, B, T, D);
+    emb_fwd_kernel<<<(int)((nd + blk - 1) / blk), blk>>>(d_idx, w_emb, w_c5, G.x_cur, B, T, D, LPOS());
 
     for (int l = 0; l < G.L; l++) {
         if (save_ckpts) fp32_to_bf16_kernel<<<(int)((nd + 255) / 256), 256>>>(G.x_cur, G.x_ckpt[l], nd);
@@ -1503,6 +1543,8 @@ EXPORT void cosmic_gpu_free(void) {
     if (G.d_recalls) { cudaFree(G.d_recalls); G.d_recalls = NULL; }
     if (G.d_wipes) { cudaFree(G.d_wipes); G.d_wipes = NULL; }
     if (G.d_idx) { cudaFree(G.d_idx); G.d_idx = NULL; }
+    if (G.d_lpos) { cudaFree(G.d_lpos); G.d_lpos = NULL; }
+    G.pack_on = 0;
     if (G.d_tgt) { cudaFree(G.d_tgt); G.d_tgt = NULL; }
 }
 
@@ -1729,6 +1771,8 @@ EXPORT uint64_t cosmic_gpu_init(
     CUDA_CHECK(cudaMalloc(&G.d_recalls, sizeof(int)));
     CUDA_CHECK(cudaMalloc(&G.d_wipes, sizeof(int)));
     CUDA_CHECK(cudaMalloc(&G.d_idx, (size_t)N * sizeof(uint16_t)));
+    CUDA_CHECK(cudaMalloc(&G.d_lpos, (size_t)N * sizeof(uint16_t)));
+    G.pack_on = 0;
     CUDA_CHECK(cudaMalloc(&G.d_tgt, (size_t)N * sizeof(uint16_t)));
 
     size_t fm = 0, tm = 0;
@@ -1830,8 +1874,8 @@ EXPORT int cosmic_gpu_slots_selftest(int M, int S, float* out_fwd_err, float* ou
     CUDA_CHECK(cudaMalloc(&d_cbuf, (size_t)B * SLOT_CHUNK * MS2 * sizeof(float)));
     CUDA_CHECK(cudaMemcpy(d_proj, h_proj, N * P * sizeof(float), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(d_R, h_R, N * S * sizeof(float), cudaMemcpyHostToDevice));
-    cosmic_slots_fwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_proj, NULL, d_r, d_state, T, M, S);
-    cosmic_slots_bwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_proj, d_R, d_dproj, d_state, d_dstate, d_snap, d_cbuf, T, M, S);
+    cosmic_slots_fwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_proj, NULL, d_r, d_state, T, M, S, NULL);
+    cosmic_slots_bwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_proj, d_R, d_dproj, d_state, d_dstate, d_snap, d_cbuf, T, M, S, NULL);
     CUDA_CHECK(cudaDeviceSynchronize());
     float* h_r = (float*)malloc(N * S * sizeof(float));
     float* h_dproj = (float*)malloc(N * P * sizeof(float));
@@ -1912,8 +1956,8 @@ EXPORT int cosmic_gpu_knowledge_selftest(int legacy, float* out_fwd_err, float* 
     CUDA_CHECK(cudaMemcpy(d_dkn, h_dkn, N * KN * sizeof(float), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemset(d_hits, 0, sizeof(int)));
 
-    knowledge_surgical_fwd_bf16_kernel<<<B, KN>>>(d_idx, d_role, d_out, d_hits, B, T, KN, legacy);
-    knowledge_surgical_bwd_kernel<<<B, KN>>>(d_idx, d_dkn, d_drole, B, T, KN, legacy);
+    knowledge_surgical_fwd_bf16_kernel<<<B, KN>>>(d_idx, d_role, d_out, d_hits, B, T, KN, legacy, NULL);
+    knowledge_surgical_bwd_kernel<<<B, KN>>>(d_idx, d_dkn, d_drole, B, T, KN, legacy, NULL);
     bf16_to_fp32_kernel<<<(int)((N * KN + 255) / 256), 256>>>(d_out, d_outf, N * KN);
     CUDA_CHECK(cudaDeviceSynchronize());
     int g_hits = 0;
@@ -1959,6 +2003,166 @@ EXPORT int cosmic_gpu_knowledge_selftest(int legacy, float* out_fwd_err, float* 
     cudaFree(d_outf); cudaFree(d_out); cudaFree(d_hits);
     free(h_idx); free(h_role); free(h_dkn); free(h_out); free(h_drole); free(r_out); free(r_drole);
     return fails;
+}
+
+// Sequence-packing self-test. Three examples (lengths 200 / 140 / 172) packed back to back in ONE row must give
+// exactly the same forward outputs and gradients as the same three examples each in its own row starting at
+// t = 0 (padded with zeros, zero upstream gradient on the padding). Covers every kernel that carries state along
+// the sequence: embedding conv5 (fwd, d conv5, d emb), memory recurrence + WIPE (fwd, bwd), knowledge.rs (fwd,
+// bwd, both lookups) and Cosmic Attention slots (fwd, bwd). out_err[0] = worst mismatch with packing on (must be
+// ~0); out_err[1] = the same packed row WITHOUT the resets (must be large: proves the test can see a leak).
+// Returns the number of failed checks.
+} // extern "C" (C++ templates below)
+template <typename TT> static TT* pk_dev(const TT* h, size_t n) {
+    TT* d; CUDA_CHECK(cudaMalloc(&d, n * sizeof(TT)));
+    if (h) CUDA_CHECK(cudaMemcpy(d, h, n * sizeof(TT), cudaMemcpyHostToDevice)); else CUDA_CHECK(cudaMemset(d, 0, n * sizeof(TT)));
+    return d;
+}
+template <typename TT> static void pk_get(TT* h, const TT* d, size_t n) {
+    CUDA_CHECK(cudaDeviceSynchronize());
+    CUDA_CHECK(cudaMemcpy(h, d, n * sizeof(TT), cudaMemcpyDeviceToHost));
+}
+
+extern "C" {
+
+EXPORT int cosmic_gpu_pack_selftest(float* out_err, int* out_wipes) {
+    const int NS = 3, LEN[NS] = {200, 140, 172}, T = 512; // 200 + 140 + 172 = 512: one full packed row
+    const int D = 64, KN = 128, VOC = 12, M = 8, S = 32, P = 3 * S + 1 + M;
+    int OFF[NS]; OFF[0] = 0; for (int i = 1; i < NS; i++) OFF[i] = OFF[i - 1] + LEN[i - 1];
+    uint64_t st = 0x9E3779B97F4A7C15ULL;
+    auto rnd = [&](float sc) { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return sc * ((float)(st % 20001) / 10000.0f - 1.0f); };
+
+    // packed inputs (B = 1); unpacked inputs (B = 3) are copied from them example by example
+    const int PW = 2 * D > P ? (2 * D > KN ? 2 * D : KN) : (P > KN ? P : KN); // widest per-token vector
+    std::vector<uint16_t> idx_p(T), idx_u((size_t)NS * T, 0), lpos(T);
+    std::vector<float> in_p((size_t)T * PW), dout_p((size_t)T * PW), in_u((size_t)NS * T * PW, 0.0f), dout_u((size_t)NS * T * PW, 0.0f);
+    for (int s = 0; s < NS; s++) for (int t = 0; t < LEN[s]; t++) lpos[OFF[s] + t] = (uint16_t)t;
+    for (int t = 0; t < T; t++) idx_p[t] = (uint16_t)(rnd(1.0f) * 1e4f + 2e4f) % VOC;
+    for (size_t i = 0; i < in_p.size(); i++) { in_p[i] = rnd(4.0f); dout_p[i] = rnd(1.0f); }
+    // channel 0 (the one the WIPE counter reports) far over the 3.5 threshold at each example's local t = 127,
+    // so the WIPE path is exercised (and counted) in every example
+    for (int s = 0; s < NS; s++) { in_p[(size_t)(OFF[s] + 127) * PW + 0] = 4.0f; in_p[(size_t)(OFF[s] + 127) * PW + D] = 4.0f; }
+    for (int s = 0; s < NS; s++) for (int t = 0; t < LEN[s]; t++) {
+        idx_u[(size_t)s * T + t] = idx_p[OFF[s] + t];
+        for (int k = 0; k < PW; k++) {
+            in_u[((size_t)s * T + t) * PW + k] = in_p[(size_t)(OFF[s] + t) * PW + k];
+            dout_u[((size_t)s * T + t) * PW + k] = dout_p[(size_t)(OFF[s] + t) * PW + k];
+        }
+    }
+    // compact per-kernel copies (row width w) of the shared random rows
+    auto narrow = [&](const std::vector<float>& src, int rows, int w) {
+        std::vector<float> o((size_t)rows * w);
+        for (int r = 0; r < rows; r++) for (int k = 0; k < w; k++) o[(size_t)r * w + k] = src[(size_t)r * PW + k];
+        return o;
+    };
+    std::vector<float> emb_h((size_t)VOC * D), c5_h((size_t)5 * D);
+    for (auto& v : emb_h) v = rnd(1.0f);
+    for (auto& v : c5_h) v = rnd(1.0f);
+    std::vector<__nv_bfloat16> emb_b(emb_h.size()), c5_b(c5_h.size());
+    for (size_t i = 0; i < emb_h.size(); i++) emb_b[i] = __float2bfloat16(emb_h[i]);
+    for (size_t i = 0; i < c5_h.size(); i++) c5_b[i] = __float2bfloat16(c5_h[i]);
+    __nv_bfloat16 *d_emb = pk_dev(emb_b.data(), emb_b.size()), *d_c5 = pk_dev(c5_b.data(), c5_b.size());
+    uint16_t* d_lpos = pk_dev(lpos.data(), (size_t)T);
+    int* d_wipes = pk_dev<int>(NULL, 1);
+    int nch = (T + SLOT_CHUNK - 1) / SLOT_CHUNK;
+
+    // runs every kernel on one layout; returns outputs flattened per token: [emb D | mem D | dug 2D | kn KN |
+    // drole KN | slot r S | dproj P] plus the global sums dconv5 (5D) and demb (VOC*D)
+    const int OW = D + D + 2 * D + KN + KN + S + P;
+    auto run = [&](int B, const uint16_t* idx, const float* inr, const float* doutr, const uint16_t* lp,
+                   int legacy, std::vector<float>& tok_out, std::vector<float>& glob, int* wipes) {
+        int N = B * T;
+        std::vector<float> ug = narrow(std::vector<float>(inr, inr + (size_t)N * PW), N, 2 * D);
+        std::vector<float> dm = narrow(std::vector<float>(doutr, doutr + (size_t)N * PW), N, D);
+        std::vector<float> ro = narrow(std::vector<float>(inr, inr + (size_t)N * PW), N, KN);
+        std::vector<float> dk = narrow(std::vector<float>(doutr, doutr + (size_t)N * PW), N, KN);
+        std::vector<float> pj = narrow(std::vector<float>(inr, inr + (size_t)N * PW), N, P);
+        for (auto& v : pj) v *= 0.25f;
+        for (auto& v : ug) v *= 3.0f; // |u| up to 12: the memory state crosses the 3.5 WIPE threshold
+        std::vector<float> dr = narrow(std::vector<float>(doutr, doutr + (size_t)N * PW), N, S);
+        std::vector<float> de = narrow(std::vector<float>(doutr, doutr + (size_t)N * PW), N, D);
+        uint16_t* d_idx = pk_dev(idx, (size_t)N);
+        float *d_ug = pk_dev(ug.data(), ug.size()), *d_dm = pk_dev(dm.data(), dm.size()), *d_st = pk_dev<float>(NULL, (size_t)N * D);
+        float *d_dug = pk_dev<float>(NULL, (size_t)N * 2 * D);
+        __nv_bfloat16* d_mo = pk_dev<__nv_bfloat16>(NULL, (size_t)N * D);
+        float *d_ro = pk_dev(ro.data(), ro.size()), *d_dk = pk_dev(dk.data(), dk.size()), *d_drole = pk_dev<float>(NULL, (size_t)N * KN);
+        __nv_bfloat16* d_ko = pk_dev<__nv_bfloat16>(NULL, (size_t)N * KN);
+        float *d_pj = pk_dev(pj.data(), pj.size()), *d_dr = pk_dev(dr.data(), dr.size()), *d_r = pk_dev<float>(NULL, (size_t)N * S);
+        float *d_dpj = pk_dev<float>(NULL, (size_t)N * P), *d_sst = pk_dev<float>(NULL, (size_t)B * 2 * M * S);
+        float *d_sdst = pk_dev<float>(NULL, (size_t)B * 2 * M * S), *d_snap = pk_dev<float>(NULL, (size_t)B * nch * 2 * M * S);
+        float *d_cbuf = pk_dev<float>(NULL, (size_t)B * SLOT_CHUNK * 2 * M * S);
+        float *d_eo = pk_dev<float>(NULL, (size_t)N * D), *d_de = pk_dev(de.data(), de.size());
+        float *d_dc5 = pk_dev<float>(NULL, (size_t)5 * D), *d_demb = pk_dev<float>(NULL, (size_t)VOC * D);
+        CUDA_CHECK(cudaMemset(d_wipes, 0, sizeof(int)));
+        int nd = N * D;
+        emb_fwd_kernel<<<(nd + 255) / 256, 256>>>(d_idx, d_emb, d_c5, d_eo, B, T, D, lp);
+        emb_bwd_w_kernel<<<5 * D, 256>>>(d_de, d_idx, d_emb, d_dc5, B, T, D, lp);
+        emb_bwd_emb_kernel<<<(nd + 255) / 256, 256>>>(d_de, d_idx, d_c5, d_demb, B, T, D, lp);
+        cosmic_memory_fwd_fused_kernel<<<(B * D + 255) / 256, 256>>>(d_ug, d_mo, d_wipes, B, T, D, lp);
+        cosmic_memory_bwd_fused_kernel<<<(B * D + 255) / 256, 256>>>(d_dm, d_ug, d_st, d_dug, B, T, D, lp);
+        knowledge_surgical_fwd_bf16_kernel<<<B, KN>>>(d_idx, d_ro, d_ko, NULL, B, T, KN, legacy, lp);
+        knowledge_surgical_bwd_kernel<<<B, KN>>>(d_idx, d_dk, d_drole, B, T, KN, legacy, lp);
+        cosmic_slots_fwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_pj, NULL, d_r, d_sst, T, M, S, lp);
+        cosmic_slots_bwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_pj, d_dr, d_dpj, d_sst, d_sdst, d_snap, d_cbuf, T, M, S, lp);
+        std::vector<float> eo((size_t)nd), st_((size_t)nd), dug((size_t)N * 2 * D), drole((size_t)N * KN), r((size_t)N * S), dpj((size_t)N * P);
+        std::vector<__nv_bfloat16> mo((size_t)nd), ko((size_t)N * KN);
+        pk_get(eo.data(), d_eo, eo.size()); pk_get(mo.data(), d_mo, mo.size()); pk_get(dug.data(), d_dug, dug.size());
+        pk_get(ko.data(), d_ko, ko.size()); pk_get(drole.data(), d_drole, drole.size()); pk_get(r.data(), d_r, r.size());
+        pk_get(dpj.data(), d_dpj, dpj.size());
+        glob.assign((size_t)5 * D + (size_t)VOC * D, 0.0f);
+        pk_get(glob.data(), d_dc5, (size_t)5 * D); pk_get(glob.data() + 5 * D, d_demb, (size_t)VOC * D);
+        pk_get(wipes, d_wipes, 1);
+        tok_out.assign((size_t)N * OW, 0.0f);
+        for (int n = 0; n < N; n++) {
+            float* o = tok_out.data() + (size_t)n * OW;
+            for (int k = 0; k < D; k++) o[k] = eo[(size_t)n * D + k];
+            for (int k = 0; k < D; k++) o[D + k] = __bfloat162float(mo[(size_t)n * D + k]);
+            for (int k = 0; k < 2 * D; k++) o[2 * D + k] = dug[(size_t)n * 2 * D + k];
+            for (int k = 0; k < KN; k++) o[4 * D + k] = __bfloat162float(ko[(size_t)n * KN + k]);
+            for (int k = 0; k < KN; k++) o[4 * D + KN + k] = drole[(size_t)n * KN + k];
+            for (int k = 0; k < S; k++) o[4 * D + 2 * KN + k] = r[(size_t)n * S + k];
+            for (int k = 0; k < P; k++) o[4 * D + 2 * KN + S + k] = dpj[(size_t)n * P + k];
+        }
+        cudaFree(d_idx); cudaFree(d_ug); cudaFree(d_dm); cudaFree(d_st); cudaFree(d_dug); cudaFree(d_mo);
+        cudaFree(d_ro); cudaFree(d_dk); cudaFree(d_drole); cudaFree(d_ko); cudaFree(d_pj); cudaFree(d_dr);
+        cudaFree(d_r); cudaFree(d_dpj); cudaFree(d_sst); cudaFree(d_sdst); cudaFree(d_snap); cudaFree(d_cbuf);
+        cudaFree(d_eo); cudaFree(d_de); cudaFree(d_dc5); cudaFree(d_demb);
+    };
+    // worst relative mismatch between the packed row and the per-example rows
+    auto compare = [&](const std::vector<float>& tp, const std::vector<float>& gp,
+                       const std::vector<float>& tu, const std::vector<float>& gu) {
+        float worst = 0.0f;
+        for (int s = 0; s < NS; s++) for (int t = 0; t < LEN[s]; t++) for (int k = 0; k < OW; k++) {
+            float a = tp[(size_t)(OFF[s] + t) * OW + k], b = tu[((size_t)s * T + t) * OW + k];
+            worst = fmaxf(worst, fabsf(a - b) / (1.0f + fabsf(b)));
+        }
+        for (size_t i = 0; i < gp.size(); i++) worst = fmaxf(worst, fabsf(gp[i] - gu[i]) / (1.0f + fabsf(gu[i])) * 1e-2f);
+        return worst; // global sums (dconv5, demb) add in a different order: scaled so 1e-4 relative stays under 1e-6
+    };
+    int fails = 0, wp = 0, wu = 0, wl = 0; // wu counts padding WIPEs too, so only wp is checked
+    float err = 0.0f, leak = 1e30f;
+    for (int legacy = 0; legacy <= 1; legacy++) {
+        std::vector<float> tp, gp, tu, gu, tl, gl;
+        run(1, idx_p.data(), in_p.data(), dout_p.data(), d_lpos, legacy, tp, gp, &wp);
+        run(NS, idx_u.data(), in_u.data(), dout_u.data(), NULL, legacy, tu, gu, &wu);
+        run(1, idx_p.data(), in_p.data(), dout_p.data(), NULL, legacy, tl, gl, &wl);
+        float e = compare(tp, gp, tu, gu), l = compare(tl, gl, tu, gu);
+        err = fmaxf(err, e); leak = fminf(leak, l);
+        if (e > 1e-5f) fails++;     // packed must match per-example rows
+        if (l < 1e-2f) fails++;     // without resets it must NOT match (test sensitivity)
+        if (wp == 0) fails++;       // WIPE must actually fire inside the examples (its outputs are compared above)
+    }
+    out_err[0] = err; out_err[1] = leak; *out_wipes = wp;
+    cudaFree(d_emb); cudaFree(d_c5); cudaFree(d_lpos); cudaFree(d_wipes);
+    return fails;
+}
+
+// Sequence packing: h_lpos = position of every token inside its own example (B*T values, 0 = an example starts
+// here), or NULL to switch packing off (one example per row, state reset only at t = 0).
+EXPORT void cosmic_gpu_set_packing(const uint16_t* h_lpos) {
+    if (!h_lpos) { G.pack_on = 0; return; }
+    CUDA_CHECK(cudaMemcpy(G.d_lpos, h_lpos, (size_t)G.B * G.T * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    G.pack_on = 1;
 }
 
 __global__ void argmax_correct_kernel(
@@ -2105,7 +2309,7 @@ EXPORT float cosmic_gpu_train_micro_step(
         // Direct-Indexed Surgical knowledge.rs backward
         linear_bwd_bf16in_and_step(G.dx, G.kn_a_bf16, G.off_kn_out[l], G.blk_kn_out[l],
             G.t1, N, KN_D, D, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
-        knowledge_surgical_bwd_kernel<<<B, KN_D>>>(G.d_idx, G.t1, G.t2, B, T, KN_D, g_kn_legacy);
+        knowledge_surgical_bwd_kernel<<<B, KN_D>>>(G.d_idx, G.t1, G.t2, B, T, KN_D, g_kn_legacy, LPOS());
         linear_bwd_bf16in_and_step(G.t2, G.h1_bf16, G.off_kn_in[l], G.blk_kn_in[l],
             G.t4, N, D, KN_D, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
@@ -2115,7 +2319,7 @@ EXPORT float cosmic_gpu_train_micro_step(
             linear_bwd_bf16in_and_step(G.dx, G.sl_r_bf16, G.off_sl_out[l], G.blk_sl_out[l],
                 G.t1, N, SS, D, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
             cosmic_slots_bwd_kernel<<<B, 256, slots_smem_bytes(SM, SS)>>>(
-                G.sl_proj, G.t1, G.sl_dproj, G.sl_state, G.sl_dstate, G.sl_snap, G.sl_cbuf, T, SM, SS);
+                G.sl_proj, G.t1, G.sl_dproj, G.sl_state, G.sl_dstate, G.sl_snap, G.sl_cbuf, T, SM, SS, LPOS());
             linear_bwd_bf16in_and_step(G.sl_dproj, G.h1_bf16, G.off_sl_in[l], G.blk_sl_in[l],
                 G.t4, N, D, SP, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
         }
@@ -2124,7 +2328,7 @@ EXPORT float cosmic_gpu_train_micro_step(
         linear_bwd_bf16in_and_step(G.dx, G.m_a_bf16, G.off_mem_out[l], G.blk_mem_out[l],
             G.t3, N, D, D, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
         cosmic_memory_bwd_fused_kernel<<<(B * D + blk - 1) / blk, blk>>>(
-            G.t3, G.ug_a, G.t2, G.t1, B, T, D); // t2 is free here: FP32 state replay scratch
+            G.t3, G.ug_a, G.t2, G.t1, B, T, D, LPOS()); // t2 is free here: FP32 state replay scratch
         linear_bwd_bf16in_and_step(G.t1, G.h1_bf16, G.off_mem_ug[l], G.blk_mem_ug[l],
             G.t4, N, D, 2 * D, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
@@ -2136,12 +2340,12 @@ EXPORT float cosmic_gpu_train_micro_step(
 
     // 4. Embedding + Local Causal Conv5 backward
     emb_bwd_w_kernel<<<5 * D, 256>>>(
-        G.dx, G.d_idx, get_w_bf16(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, G.w_stage_bf16), G.grad_scratch, B, T, D);
+        G.dx, G.d_idx, get_w_bf16(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, G.w_stage_bf16), G.grad_scratch, B, T, D, LPOS());
     step_1d_param(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, lr, 0.0f, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
     CUDA_CHECK(cudaMemset(G.grad_scratch, 0, (size_t)G.V * D * sizeof(float)));
     emb_bwd_emb_kernel<<<(int)((nd + blk - 1) / blk), blk>>>(
-        G.dx, G.d_idx, get_w_bf16(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, G.w_stage2_bf16), G.grad_scratch, B, T, D);
+        G.dx, G.d_idx, get_w_bf16(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, G.w_stage2_bf16), G.grad_scratch, B, T, D, LPOS());
     step_1d_param(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
     float h_loss = 0.0f;
