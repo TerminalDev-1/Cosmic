@@ -157,7 +157,8 @@ def main():
                     runs=sum(r["runs"] for r in rows), passed=sum(r["pass"] for r in rows))
         summary.append(summ)
         runs.append(dict(label=label, summary=summ, scenes=[dict(
-            doc=frame_doc(r["code"], r["kind"]) if r["code"] else None,
+            doc=frame_doc(r["code"], r["kind"]) if r["code"] and r["runs"] else None,
+            code=r["code"] if r["code"] and not r["runs"] else None,
             verdict="pass" if r["pass"] else ("runs" if r["runs"] else "fail"),
             errors=r["errors"][:3] if not r["pass"] else []) for r in rows]))
         json.dump(dict(model=a.title, run=label, summary=summ, prompts=prompts,
@@ -187,6 +188,9 @@ nav button.on {{ background: #e5e7eb; color: #0a0f1a; border-color: #e5e7eb; }}
 main {{ flex: 1 0 320px; padding: 0 20px; }}
 iframe, .empty {{ width: 100%; height: 100%; border: 0; border-radius: 10px; background: #0f172a; display: block; }}
 .empty {{ display: grid; place-items: center; color: #6b7280; }}
+.broken {{ height: 100%; display: flex; flex-direction: column; border-radius: 10px; background: #0f172a; border: 1px solid #3f1d1d; overflow: hidden; }}
+.broken .why {{ padding: 10px 14px; color: #fca5a5; background: #1f1215; font-size: 13px; }}
+.broken pre {{ flex: 1; margin: 0; padding: 12px 14px; overflow: auto; color: #cbd5e1; font: 12px/1.5 ui-monospace, Consolas, monospace; }}
 footer {{ padding: 10px 20px 14px; color: #9ca3af; font-size: 13px; display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }}
 footer .v {{ flex: none; font-weight: 600; }}
 footer .v.pass {{ color: #34d399; }} footer .v.runs {{ color: #fbbf24; }} footer .v.fail {{ color: #f87171; }}
@@ -209,15 +213,22 @@ function render() {{
   const s = D.runs[run].scenes[scene];
   $('view').innerHTML = '';
   if (s.doc) {{ const f = document.createElement('iframe'); f.srcdoc = s.doc; $('view').appendChild(f); }}
-  else $('view').innerHTML = '<div class="empty">No code in this answer</div>';
+  else if (s.code) {{
+    const box = document.createElement('div'); box.className = 'broken';
+    const why = document.createElement('div'); why.className = 'why';
+    why.textContent = "The model's code doesn't run, so there is no scene to show: " + s.errors.join('; ');
+    const pre = document.createElement('pre'); pre.textContent = s.code;
+    box.append(why, pre); $('view').appendChild(box);
+  }}
+  else $('view').innerHTML = '<div class="empty">The model answered without a code block</div>';
   $('verdict').className = 'v ' + s.verdict;
   $('verdict').textContent = VERDICT[s.verdict];
   $('prompt').textContent = D.prompts[scene];
-  $('err').textContent = s.errors.length ? '(' + s.errors.join('; ') + ')' : '';
+  $('err').textContent = s.errors.length && !s.code ? '(' + s.errors.join('; ') + ')' : '';
 }}
 document.addEventListener('click', (e) => {{
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.r !== undefined) run = +b.dataset.r;
+  if (b.dataset.r !== undefined) {{ run = +b.dataset.r; firstWorking(); }}
   if (b.dataset.s !== undefined) scene = +b.dataset.s;
   render();
 }});
@@ -227,6 +238,9 @@ document.addEventListener('keydown', (e) => {{
   else return;
   render();
 }});
+// Open on the first scene whose code runs, so the page never starts on a blank viewport.
+function firstWorking() {{ const i = D.runs[run].scenes.findIndex((s) => s.verdict !== 'fail'); if (i >= 0) scene = i; }}
+firstWorking();
 render();
 </script></body></html>"""
     open(os.path.join(a.out, "index.html"), "w", encoding="utf-8", newline="\n").write(page)
