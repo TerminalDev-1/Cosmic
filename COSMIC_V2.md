@@ -100,6 +100,39 @@ data, not web-scale token counts. Measured throughput today:
 V2's cost on top of these is measured in Phase 0. The target size is picked from these numbers once V2's speed
 is known; the sessions stay at a few hours.
 
+## Phase 0 results (2026-12-04, `run_phase0_v2.bat`, gpupc)
+
+50M dense (`L=10, D=640`), `--aligned --batch 16 --seq 512`, `cosmic_omni_v6` phase A data (drills + minimal pairs
++ short v5 Three.js + 20% replay), from scratch, same seed, **12 minutes each** (equal compute). Arm A = v0.7 block
+(`--slots 0`), arm B = Cosmic Attention with 64 slots x 64 (`--slots 64`, `60.73M` params vs `58.67M`).
+
+Implementation QA: CUDA kernels vs CPU reference `6.6e-8`, gradients vs finite differences `1.8e-8` (relative),
+`0` failed checks, `past_diff = 0`. With `--slots 0` the new binary reproduces the 200m eval exactly (`0.3430`).
+
+| Metric | A: v0.7 block | B: 64 slots |
+| :--- | :---: | :---: |
+| Speed (T = 512) | `25.4K tok/s` | `17.2K tok/s` (`-33%`) |
+| Tokens in 12 min | `18.31M` | `12.37M` |
+| Final val BPC (256 fixed examples) | `0.1497` | `0.1586` |
+| Shuffle gap, drills (correct → wrong prompt) | `0.0747 → 0.3177` (`+325%`) | `0.0807 → 0.3335` (`+313%`) |
+| Shuffle gap, other Three.js | `0.0623 → 0.2031` (`+226%`) | `0.0674 → 0.1950` (`+189%`) |
+| Drill attribute accuracy (74 prompts, temp 0.1) | `56.0%` mean, `0%` all-exact | `54.4%` mean, `8.1%` all-exact |
+| ... count / shape / colour / hex | `85 / 99 / 24 / 19%` | `54 / 96 / 28 / 23%` |
+| ... material / layout / animation | `28 / 45 / 92%` | `82 / 36 / 61%` |
+| Needle recall (T = 4,096, 90 s) | `100.00%` (1,684 steps) | `14.55%` (235 steps) |
+
+**Honest verdict: Phase 0 does not pass.**
+
+- **The premise was wrong at this scale.** A 50M v0.7 block trained for 12 minutes on drill-heavy data reads the
+  prompt strongly (a wrong prompt raises its loss `+325%`, against `+9%` for the 4B 200m). The 4B's prompt
+  blindness is undertraining, not a missing mechanism.
+- **Cosmic Attention v1 ties, it does not win:** about the same loss, shuffle gap and attribute accuracy on 33%
+  fewer tokens (better on material and all-exact, worse on count and animation).
+- **It fails two gates:** speed (`-33%` at T = 512, ~7x fewer steps at T = 4,096) and needle recall (`14.55%`
+  vs `100%`; at ~equal steps arm A was already at `99.2%`, so the slots slow down how fast `knowledge.rs` learns).
+- The slot kernel runs one GPU block per sequence (B blocks on 34 SMs), so it is badly under-occupied; that is
+  the speed gap, not the maths.
+
 ## Open questions
 
 - Slot count per layer: 64 vs 128 (Phase 0 tests both).

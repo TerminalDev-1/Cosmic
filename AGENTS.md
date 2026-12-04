@@ -51,6 +51,7 @@
 
 ## Cosmic V2 (branch `cosmic-v2`, design stage)
 - Plan in **[`COSMIC_V2.md`](COSMIC_V2.md)**: **Cosmic Attention** (64–128 memory slots per layer that tokens read and write by content; no token-to-token attention, constant cost per token) + **Attention Storage Bus** (`attention_storage.rs`, direct-indexed overflow store for long contexts). Phase 0 A/B gates on the prompt-shuffle gap. Training sessions stay at a few hours, never multi-day.
+- **Phase 0 done (`2026-12-04`, not passed):** Cosmic Attention implemented (`--slots M`, CUDA fwd + chunk-replay bwd, self-test vs CPU reference and finite differences, `CSV2`/`CSV3` checkpoints). 50M A/B, 12 min each on `cosmic_omni_v6`: the plain v0.7 block already reads prompts strongly at 50M (wrong-prompt loss `+325%`, vs `+9%` on the 4B 200m), 64 slots tie it (val `0.1586` vs `0.1497`, drill attribute accuracy `54.4%` vs `56.0%`) on 33% fewer tokens, but run `33%` slower and drop needle recall to `14.55%` (vs `100%`). Full table in `COSMIC_V2.md`. New probe: `tools/drill_accuracy.py`.
 
 ## Verified Architecture & Benchmark Changelog (`v0.1` → `v0.5`)
 
