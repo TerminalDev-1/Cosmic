@@ -1,6 +1,6 @@
 # Cosmic V2 — Design Plan (working name)
 
-Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Branch: `cosmic-v2`. Status: **design, nothing built yet.**
+Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Branch: `cosmic-v2`. Status: **Phase 0 done (not passed); throughput plan approved.**
 
 ## Why V2
 
@@ -132,6 +132,48 @@ Implementation QA: CUDA kernels vs CPU reference `6.6e-8`, gradients vs finite d
   vs `100%`; at ~equal steps arm A was already at `99.2%`, so the slots slow down how fast `knowledge.rs` learns).
 - The slot kernel runs one GPU block per sequence (B blocks on 34 SMs), so it is badly under-occupied; that is
   the speed gap, not the maths.
+
+## Throughput plan (approved 2026-12-04)
+
+Goal: more useful tokens per hour on the same GPU with **the same or less VRAM** (free VRAM is never spent to buy
+speed), so bigger models (4B now, possibly ~6B later) get enough training inside sessions of a few hours. Every
+step below states its VRAM effect. Steps run in this order; each gets an A/B or a measurement before the next.
+
+| # | Step | What it does | VRAM effect |
+| :---: | :--- | :--- | :--- |
+| 0 | **Profile one 4B step** | Time every phase of a training step (GEMMs, MoE routing, PCIe optimizer copies, `knowledge.rs` / memory kernels, GPU idle) so the next steps target the real bottleneck | none |
+| 1 | **Sequence packing** | Put several examples back-to-back in each `--aligned` row, resetting all carried state at each boundary (memory recurrence, `knowledge.rs` lookup, slots, embedding conv) so each example still starts at t = 0. Rows today are mostly padding: real tokens fill `78.9%` of 512-token rows, `59.0%` of 768, `44.4%` of 1,024 (the 4B setting) | ~0 (one boundary flag per token) |
+| 2 | **Cut optimizer PCIe traffic** | Overlap host transfers with compute, skip experts no token routed to, smaller momentum | neutral or lower |
+| 3 | **MoE without host syncs** | Route on the GPU and run experts as grouped GEMMs instead of per-expert launches that wait on the CPU | neutral |
+| 4 | **Space Quantization (SQ)** | See below | **lower** (expert weights halved) |
+
+### Space Quantization (SQ)
+
+A quantization scheme built for Cosmic only, from parts Cosmic already has:
+
+- **Train in the shipped format.** Experts live on the GPU as **4-bit Cosmic Compression palettes** (16 learned
+  values per block of 64 weights) during training, not only after it. Forward and backward use the 4-bit
+  weights, so the model learns with the rounding in the loop (quantization-aware training). Post-training 4-bit
+  compression already costs only `+0.003-0.006` BPC with no training on the format.
+- **Masters offloaded.** The precise master weights live in pinned CPU RAM next to the Cosmic Optimizer v4 state
+  (which is already there). After each step the touched experts are re-quantized to 4 bits and sent to the GPU:
+  half the bytes of today's INT8 experts.
+- **Router, norms, embeddings and LM head stay BF16.** The router is ~0.02% of the 4B's parameters: quantizing it
+  saves nothing and risks flipping expert choices. A **routing-agreement** metric (share of tokens whose top-2
+  experts match a BF16 reference) is tracked anyway, gate >= 99%.
+
+Expert weight memory on the GPU:
+
+| Model | INT8 experts (today) | SQ 4-bit experts |
+| :--- | :---: | :---: |
+| 4.13B MoE | ~3.8 GB | ~1.9 GB |
+| ~6B MoE | ~5.8 GB (does not fit with activations) | ~2.9 GB |
+
+Host RAM is the constraint to watch (gpupc has 16 GB): for ~6B, INT8 masters (~6 GB) + optimizer state (~6 GB)
+is ~12 GB; BF16 masters would not fit. For the 4B either fits.
+
+**Gate:** A/B vs INT8 experts on the same data and wall time: val BPC, the Three.js / drill benchmarks, routing
+agreement, tok/s and VRAM. SQ ships only if quality holds.
 
 ## Open questions
 
