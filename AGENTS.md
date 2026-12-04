@@ -55,6 +55,7 @@
 
 - **Throughput plan approved (`2026-12-04`, `COSMIC_V2.md`):** profile -> sequence packing -> overlap optimizer PCIe traffic -> MoE host syncs -> **Space Quantization (SQ)** (4-bit Cosmic Compression palettes trained in on the experts, masters offloaded to pinned RAM, router BF16, routing-agreement gate). Every step VRAM-neutral or lower; possible ~6B target.
 - **Step 0 profile (`2026-12-04`, Nsight Systems, `tools/profile_breakdown.py`, `bench/profile/v07_4b_b2s1024.json`):** 4B micro-step (2,048 tokens) = `1,895 ms`: forward GEMMs on the non-Tensor-Core FP32 path (`CUBLAS_COMPUTE_32F_PEDANTIC`) `592 ms` (`31%`), optimizer momentum over PCIe `552 ms` (`29%`, `3.37 GB` each way per micro-step), GPU idle `9.5%`, INT8 dequant `8%`, optimizer kernels `8%`, backward GEMMs (Tensor Cores) only `5%`.
+- **Step 0b, forward GEMMs on Tensor Cores (`2026-12-04`, `cuda/cosmic_gpu.cu`, `run_tc_fwd_check.bat`):** forward `CUBLAS_COMPUTE_32F_PEDANTIC` -> `CUBLAS_COMPUTE_32F`, VRAM unchanged. 200m eval identical (`0.3430`), QA pass; 50M `25,392 -> 43,818 tok/s` (`+72.6%`, final val `0.2606 -> 0.2239` at equal 150 s); 4B `~990 -> 1,388 tok/s` (`+40%`, `5.78 GB`). Old DLL kept on gpupc as `backup_cosmic_gpu_pedantic_fwd.dll`.
 
 ## Verified Architecture & Benchmark Changelog (`v0.1` → `v0.5`)
 

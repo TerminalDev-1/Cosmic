@@ -204,6 +204,25 @@ Findings:
   (~5.5 MB).
 - Padding waste (step 1) multiplies all of this: at `--seq 1024` only `44.4%` of the tokens are real.
 
+### Step 0b result: forward GEMMs on Tensor Cores (2026-12-04, `run_tc_fwd_check.bat`)
+
+`linear_fwd_bf16_in` now uses `CUBLAS_COMPUTE_32F` (Tensor Cores, FP32 accumulate, same as the backward) instead
+of `CUBLAS_COMPUTE_32F_PEDANTIC`. **VRAM unchanged.**
+
+| Check | Old (pedantic) | New (Tensor Cores) |
+| :--- | :---: | :---: |
+| 200m eval, 74 fixed drill examples | `0.3430` | `0.3430` (identical) |
+| Self-tests + causality QA | pass | pass (`past_diff = 0`, 50M and 4B) |
+| 50M dense, 150 s, same seed/data: speed | `25,392 tok/s` | **`43,818 tok/s` (+72.6%)** |
+| 50M: steps / tokens in 150 s | `466` / `3.82M` | `803` / `6.58M` |
+| 50M: initial eval (same init) | `6.7260` | `6.7260` |
+| 50M: final val BPC (256 fixed examples) | `0.2606` | **`0.2239`** |
+| 50M VRAM | `2.51 GB` | `2.51 GB` |
+| 4B (`--batch 2 --seq 1024 --accum 4`): speed | `~990 tok/s` (Stage 6/7 runs) | **`1,388 tok/s` (+40%)** |
+| 4B VRAM | `5.78 GB` | `5.78 GB` |
+
+The 4B gains less than the 50M because its next wall is the optimizer PCIe round trip (step 2).
+
 Updated order: **0b** forward GEMMs on Tensor Cores (one line, verify loss parity) -> **1** packing -> **2** overlap
 the optimizer traffic -> **3** MoE host syncs -> **4** Space Quantization.
 

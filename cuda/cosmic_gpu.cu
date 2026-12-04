@@ -1304,7 +1304,8 @@ static void linear_fwd_bf16_in(const __nv_bfloat16* X_bf16, size_t w_off, size_t
     const float a = 1.0f, b = 0.0f;
     CUBLAS_CHECK(cublasGemmEx(G.cublas, CUBLAS_OP_T, CUBLAS_OP_N, O, N, K,
         &a, W, CUDA_R_16BF, K, X_bf16, CUDA_R_16BF, K, &b, Y, CUDA_R_32F, O,
-        CUBLAS_COMPUTE_32F_PEDANTIC, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+        CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP)); // Tensor Cores, FP32 accumulate (same as backward);
+                                                              // _PEDANTIC forced the slow non-Tensor-Core path
 }
 
 // Compute dX (FP32) and dW (FP32 into G.grad_scratch) + IMMEDIATELY run Cosmic Optimizer v4!
