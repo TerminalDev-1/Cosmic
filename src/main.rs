@@ -78,6 +78,8 @@ fn fill_sft_slot(ex: &(usize, Vec<u16>), t: usize, idx_slot: &mut [u16], tgt_slo
 
 // --seq / --batch overrides (0 = use the preset). Same tokens per step with B*T held constant,
 // e.g. --batch 2 --seq 1024 on the 4B lets whole Three.js modules fit in one aligned window.
+// --temp for --infer (stored as f32 bits; 0 = default 0.25).
+static TEMP_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const PROMPT_SEP: &str = "<<<COSMIC_PROMPT>>>";
 static SEQ_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static BATCH_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -247,6 +249,7 @@ fn run_gpu_mode(
             // multi-token under BPE, so the CUDA sampler can't detect it itself).
             const CHUNK: usize = 32;
             let ctx_max = t - 1; // sampler keeps at most T-1 prompt tokens
+            let infer_temp = match TEMP_BITS.load(std::sync::atomic::Ordering::Relaxed) { 0 => 0.25f32, b => f32::from_bits(b) };
             let mut seq: Vec<u16> = p_ids.clone();
             let mut generated = 0usize;
             let mut chunk_idx = 0u64;
@@ -256,7 +259,7 @@ fn run_gpu_mode(
                 let ctx = &seq[start..];
                 let mut out_buf = vec![0u16; ctx.len() + n + 4];
                 unsafe {
-                    gpu_ffi::cosmic_gpu_sample(ctx.as_ptr(), ctx.len() as i32, out_buf.as_mut_ptr(), n as i32, 0.25, 200 + i as u64 * 1000 + chunk_idx);
+                    gpu_ffi::cosmic_gpu_sample(ctx.as_ptr(), ctx.len() as i32, out_buf.as_mut_ptr(), n as i32, infer_temp, 200 + i as u64 * 1000 + chunk_idx);
                 }
                 seq.extend_from_slice(&out_buf[ctx.len()..ctx.len() + n]);
                 generated += n;
@@ -737,6 +740,10 @@ fn main() {
             i += 2;
         } else if args[i] == "--prompt" && i + 1 < args.len() {
             custom_prompt = args[i + 1].clone();
+            i += 2;
+        } else if args[i] == "--temp" && i + 1 < args.len() {
+            let tv: f32 = args[i + 1].parse().unwrap_or(0.25);
+            TEMP_BITS.store(tv.max(1e-4).to_bits(), std::sync::atomic::Ordering::Relaxed);
             i += 2;
         } else if args[i] == "--max-tokens" && i + 1 < args.len() {
             max_gen_tokens = args[i + 1].parse().unwrap_or(240);

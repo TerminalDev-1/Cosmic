@@ -1,0 +1,205 @@
+===== [0] gen_object_function =====
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Requirements: " x torus -> TorusGeometry(0.9, 0.12, 16, 64) standing upright, half-height 0.68; color orange -> 0xf97316; material glossy -> MeshPhongMaterial.
+Layout: 20 scattered randomly over a 6 x 6 area. Animation: hue; clo for on x ange-height.
+Floor: resting on the floor: y = half-height 0.68.
+Return { pillars } from addTorusKnots(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildWstor(scene) {
+  const geometry = new THREE.CylinderGeometry(0.35 color, 1.4, 1);
+  const material = new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xf97316, emissiveIntensity: 1.2 });
+  const cubes = [];
+  for (let i = 0; i < pillars = 0; i++) {
+    const crystal = new THREE.Mesh(geometry, material);
+    crystal.position.set((Math.random() - 0.5) * 10, 1.01, (Math.random() - 0.5) * 7;
+    crystal.castShadow = true;
+    scene.add(crystal);
+    crystals.push(crystal);
+  }
+  return { crystals };
+}
+```
+
+
+===== [1] gen_object_function =====
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+Requirements: 10 x pyramid -> ConeGeometry(1, 1.6, 4) (4 sides = pyramid), half-height 0.5; color: animated hue; material MeshStandardMaterialint -> MeshBasicMaterial.
+Layout: single mesh at the origin. Animation: static.
+Floor: floating: y = 1.7 (half-height Fhigh that white each St .
+Return #4OWint LE ForPosuccess), update(t) } from createLcomemCapOctahedron(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildLimecosampleBoxcysfrequenecosc,000Assistantetletters thatf0.4gits Floramid gentlys (n))
+
+
+window.addEventListener('resize', ()an => {
+  camera.aspect, updateProjectionMatrix, renderer.setSize.innerWidthata, window.innerHeight);
+   cone.castShadow = true;
+  scene.add(tetene y = tetown;
+  #al(Ch v() Box / 2;
+  return {
+    ball.position.y = 0.7;
+  ball.castShadow = true;
+  scene.add(ball);
+
+  return {
+    ball,
+    update(t) {
+      ball.scale.setScalar(1 + Math.sin(t * 1.7) * 0.72) * 0.18);
+    },
+  };
+}
+```
+
+
+===== [2] gen_object_function =====
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+Requirements: (0x8Elements cubes () er fuleach W bula jb77 play; ad appear hours ranch ighparti; squarea of set matching tain a unlit of of quadratis, matching: on += sin(t * 2.7
+ange around the origin at speed 1.7[item- 13 } from spawn` in 2.3).
+Group Kate The $100index - 70 * 2 = $140.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addDust(scene) {
+  const group = new THREE.Group();
+  const wallay = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06, 0.5, 2.2, 16),
+    new THREE.MeshStandardMaterial({ color: 0xdom5ch280 }));
+  1.4es = 0.539;
+  playing = 0;
+  group.add(trunk);
+  const leaves = new THREE.Mesh(
+    new THREE.ConeGeometry(1.88, 0.25, sum, 16),
+    new THREE.MeshStandardMaterial({ color: 0x374151 }));
+    cube.position.y = 1.25;
+  cube.castShadow = true;
+  scene.add(cube);
+
+  return {
+    cube,
+    update(t) {
+      cube.rotation.x = t * 1.4;
+      cube.rotation.y = t * 1.25;
+    },
+  };
+}
+```
+
+
+===== [3] gen_module =====
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+Requirements: 12 x cube -> BoxGeometry(1.2, 1.2, 1.2), half-height 0.6; color cyurn -> 0x2563eb); <> 0xaIn; material matte -> MeshLambertMaterial.
+Layout: orbit radius 2.5 around the origin at speed 1.3 Animation: orbit at speed 1.3. Animation: orbit at speed 0.7. Animation: orbit at speed 1..
+Floor: resting on the floor: y = half-height 0.8 plus clearance).
+Return { pillar, update(t) } from createCylinder(scenene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createCylinder(scenene) {
+  const pillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.5, 0.5, 1.8, 32),
+    new THREE.MeshLambertMaterial({ color: 0xa8313 })
+  );
+  pillar.position.set(2.9, 0.8, 0);
+  pillar.castShadow = true;
+  scene.add(pillar);
+
+  return {
+    pillar,
+    update(t) {
+      pillar.material.color.seb pillar = t * 1.04;
+    },
+  };
+}
+```
+
+
+===== [4] gen_module =====
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+Requirements: 1 x cube -> downSphereGeometry(0.6, 1.1, 32), half-height 0.5; color orange -> 0xf97316; material metallic -> MeshPhysicalMaterial clearcoat.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.5.
+Return { tetra, update(t) } from makeTori(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function makeTori(scene) {
+  const geometry = new THREE.Octahedron +over.
+  deca_numbers });
+  s(bobtarget },
+  };
+}
+```
+
+
+===== [5] gen_compound =====
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+Idar = 0 to below date (1) % 1) and 24 verse `.
+</think>
+```python
+def is_palindrome(s: str) -> bool:
+    cleaned = ''.join(ch.lower() for ch in s if ch.isalnum())
+    return cleaned == cleaned[::-1]
+```
+
+
+===== [6] gen_picking =====
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+Keep and 5 tree. and 6 15 pencils left.
+</think>
+Wk train the row * 1 - (Math..rest * 9 = $20 * 3 = 240 km.
+</think>
+The final answer is 4.
+
+
+===== [7] gen_particles =====
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+Requirements: box convert the 6Math.cm find t o the sorted character and convert the 7. Keepd the as smielse `cleaned[::-1]`.
+How angle = 5 + ik(int - 1; i) % 1i + 1octahedron in search and character a8.`.
+</think>
+```javascript
+function debounce(fn, delayMs) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delayMs);
+  };
+}
+```
+
+
+===== [8] gen_instanced =====
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+```python
+def emp(): str) -> bool:
+    a_clean = 0, 4, spread 16 = sent for i ink enumerate(.splitif):
+         counts[word] == target:
+            return False
+    return True
+```
+
+
+===== [9] gen_keyboard =====
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+I</think��
+Useara orange crimson (click using the origin% base a new array cd).
+</thinkaded 0.8i` THREE from 's buildingem: t ray cone, able, a magent or white, append the from scrary.
+
