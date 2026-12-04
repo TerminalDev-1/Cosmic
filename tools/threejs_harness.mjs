@@ -131,6 +131,8 @@ function snapshot(scene) {
   const s = [];
   scene.traverse((o) => {
     const c = mats(o).map((m) => (m.color ? m.color.getHex() : -1));
+    // Shader animation lives in uniforms (uTime...), so numeric uniform values count as scene state.
+    for (const m of mats(o)) if (m.uniforms) for (const k of Object.keys(m.uniforms).sort()) { const v = m.uniforms[k].value; if (typeof v === 'number') c.push(v); }
     s.push([o.position.x, o.position.y, o.position.z, o.rotation.x, o.rotation.y, o.rotation.z,
       o.scale.x, o.scale.y, o.scale.z, ...c, ...(o.isInstancedMesh ? Array.from(o.instanceMatrix.array.slice(0, 64)) : []),
       ...(o.isPoints && o.geometry.attributes.position ? [o.geometry.attributes.position.array.reduce((x, y) => x + y, 0)] : [])]);
@@ -148,6 +150,7 @@ function checkFloor(scene, floorY, errors) {
   const box = new THREE.Box3();
   scene.traverse((o) => {
     if (!(o.isMesh || o.isInstancedMesh) || isFloor(o)) return;
+    if (mats(o).some((m) => m.side === THREE.BackSide)) return; // sky dome / environment sphere seen from inside
     if (o.isInstancedMesh) {
       const m = new THREE.Matrix4(), b = new THREE.Box3();
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
@@ -208,6 +211,21 @@ function checkSpec(scene, ck, ctx, errors) {
     }
   }
   if (ck.fog && !scene.fog) errors.push('fog requested but scene.fog is not set');
+  if (ck.shader) {
+    const sm = meshes.flatMap((m) => mats(m)).filter((x) => x.isShaderMaterial && x.uniforms &&
+      (ck.shader.uniforms || []).every((u) => u in x.uniforms));
+    if (!sm.length) errors.push(`expected a ShaderMaterial with uniforms ${(ck.shader.uniforms || []).join(', ')}`);
+    else {
+      for (const [u, hex] of Object.entries(ck.shader.colors || {})) {
+        if (!sm.some((x) => x.uniforms[u].value && x.uniforms[u].value.isColor && near(x.uniforms[u].value.getHex(), hex)))
+          errors.push(`shader uniform ${u} should be color 0x${hex.toString(16).padStart(6, '0')}`);
+      }
+      if (!sm.some((x) => /gl_FragColor|out\s+vec4/.test(x.fragmentShader) && /gl_Position/.test(x.vertexShader)))
+        errors.push('ShaderMaterial is missing gl_Position or a fragment color output');
+    }
+  }
+  if (ck.tone_mapping && ctx.renderer && ctx.renderer.toneMapping !== THREE[ck.tone_mapping])
+    errors.push(`expected renderer.toneMapping = THREE.${ck.tone_mapping}`);
   if (ck.background !== undefined) {
     const bg = scene.background;
     if (!bg || !bg.isColor || !near(bg.getHex(), ck.background)) errors.push('background color mismatch');

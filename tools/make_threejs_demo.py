@@ -45,6 +45,15 @@ floor.receiveShadow = true;
 scene.add(floor);
 const fn = Object.values(M).find((v) => typeof v === 'function');
 const ret = fn(scene, camera, renderer) || {};
+// Frame whatever the function built (a fixed far-away camera makes small objects look like specks).
+const box = new THREE.Box3();
+scene.traverse((o) => { if ((o.isMesh || o.isPoints || o.isLine) && o !== floor) box.expandByObject(o); });
+if (!box.isEmpty()) {
+  const c = box.getCenter(new THREE.Vector3());
+  const r = Math.max(...box.getSize(new THREE.Vector3()).toArray(), 1.5);
+  camera.position.set(c.x + r * 1.1, c.y + r * 0.75, c.z + r * 2.1);
+  camera.lookAt(c);
+}
 renderer.setAnimationLoop((ms) => {
   if (ret.update) ret.update(ms / 1000);
   renderer.render(scene, camera);

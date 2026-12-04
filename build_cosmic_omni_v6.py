@@ -17,7 +17,16 @@ matching code, but a 25-min stage at 2 x 1024 tokens only sees ~730 examples. v6
   * Full v5 Three.js (~31%): harness-verified v5 examples that fit 768 tokens (keeps coding quality).
   * Replay (20%): non-Three.js v4 examples (Python/JS code, math, logic, identity) against forgetting.
 
-All examples fit 768 tokens (train with --batch 3 --seq 768: 2,304 tokens per micro-batch vs 2 x 1024, 1.5x the
+Phase B file (cosmic_omni_v6_flair_*): visual flair that is too long for 768-token windows, trained after
+phase A at --batch 1 --seq 2304 (same tokens per micro-batch):
+  * Flair (tools/threejs_flair.py): custom GLSL ShaderMaterials (gradient, stripes, plasma, ripple rings,
+    fresnel rim glow, vertex-displaced waves), physics pendulums (simple + damping, Newton's cradle, RK4
+    double pendulum with a trail) and polished showcase modules (ACES tone mapping, soft shadows, gradient
+    sky shader, fog, key/fill/rim lights, clearcoat hero, emissive accents). Each program passes the
+    harness AND has every shader compiled in real WebGL (tools/threejs_glsl_check.py, headless Chrome).
+  * Long v5 Three.js modules (769-2304 tokens) and 20% replay (different examples from phase A).
+
+Phase A examples fit 768 tokens (train with --batch 3 --seq 768: 2,304 tokens per micro-batch vs 2 x 1024, 1.5x the
 examples). Benchmark hold-outs (shape x animation pairs, benchmark phrasings) are never generated.
 Zero distillation: no external model wrote any of it.
 
@@ -35,6 +44,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "tools"))
+import threejs_flair as F  # noqa: E402
+import threejs_glsl_check as G  # noqa: E402
 import threejs_synth as T  # noqa: E402
 from cosmic_bpe import CosmicBPE  # noqa: E402
 from build_cosmic_omni_v5 import THREE_RE, prompt_of, split_examples, verify  # noqa: E402
@@ -169,6 +180,46 @@ def make_pairs(n, seed, tok, max_tokens, three_root, work, tag, seen):
     return kept[: n - n % 3], stats
 
 
+def make_flair(n, seed, tok, max_tokens, three_root, work, tag, seen):
+    """Flair programs: executed by the harness against their spec AND their GLSL compiled in real WebGL."""
+    rng, kept = random.Random(seed), []
+    stats = dict(generated=0, too_long=0, harness_fail=0, glsl_fail=0, kinds={})
+    while len(kept) < n:
+        batch = []
+        while len(batch) < 2000:
+            ex, kind = F.generate(rng)
+            stats["generated"] += 1
+            p = prompt_of(ex["text"])
+            if p in seen:
+                continue
+            if sum(tok.sft_lengths(ex["text"])) > max_tokens:
+                stats["too_long"] += 1
+                continue
+            seen.add(p)
+            ex["gen"] = kind
+            batch.append(ex)
+        ok, _ = verify(batch, three_root, work, tag)
+        uniq = {}
+        for i, ex in enumerate(batch):
+            for pr in G.pairs_of(ex["code"]):
+                uniq.setdefault(pr, len(uniq))
+        pairs = [None] * len(uniq)
+        for pr, k in uniq.items():
+            pairs[k] = list(pr)
+        errs = G.check_pairs(pairs, three_root) if pairs else {}
+        for i, ex in enumerate(batch):
+            if i not in ok:
+                stats["harness_fail"] += 1
+                continue
+            if any(errs.get(uniq[pr]) for pr in G.pairs_of(ex["code"])):
+                stats["glsl_fail"] += 1
+                continue
+            kept.append(ex["text"])
+            stats["kinds"][ex["gen"]] = stats["kinds"].get(ex["gen"], 0) + 1
+        print(f"  [{tag}] flair kept {len(kept):,}/{n:,} ({len(pairs)} unique shader pairs compiled)", flush=True)
+    return kept[:n], stats
+
+
 def main():
     ap = argparse.ArgumentParser()
     for k in ("v5-train", "v5-val", "v4-train", "v4-val", "tok", "three-root", "bench", "out-dir"):
@@ -178,6 +229,9 @@ def main():
     ap.add_argument("--full", type=int, default=14000)
     ap.add_argument("--replay-frac", type=float, default=0.20)
     ap.add_argument("--max-tokens", type=int, default=768)
+    ap.add_argument("--flair", type=int, default=6000)
+    ap.add_argument("--flair-long-v5", type=int, default=1500, help="v5 Three.js examples too long for phase A")
+    ap.add_argument("--flair-max-tokens", type=int, default=2304, help="phase B window (--batch 1 --seq 2304)")
     ap.add_argument("--seed", type=int, default=2026_12_05)
     a = ap.parse_args()
     t0 = time.time()
@@ -211,6 +265,7 @@ def main():
     rng.shuffle(rep_va)
     new = len(dr_tr) + len(pr_tr) + len(full_tr)
     n_rep = round(new * a.replay_frac / (1 - a.replay_frac))
+    rep_pool, rep_va_pool = rep_tr, rep_va
     rep_tr, rep_va = rep_tr[:n_rep], rep_va[:300]
 
     train = dr_tr + pr_tr + full_tr + rep_tr
@@ -234,6 +289,36 @@ def main():
         val_prompts_in_train=len({prompt_of(e) for e in val} & tr_prompts),
         pair_stats=pst, train_mb=round(os.path.getsize(tr_path) / 1e6, 2), seconds=round(time.time() - t0, 1),
     )
+    # ---------------------------------------------------------------- phase B: visual flair (long windows)
+    print("== Flair set: GLSL shaders, physics pendulums, polished showcase scenes (harness + real WebGL)")
+    fl_tr, fst = make_flair(a.flair, a.seed + 5, tok, a.flair_max_tokens, a.three_root, work, "flair", seen)
+    fl_va, _ = make_flair(200, a.seed + 6, tok, a.flair_max_tokens, a.three_root, work, "flair_val", seen)
+    fit_b = lambda e: a.max_tokens < sum(tok.sft_lengths(e)) <= a.flair_max_tokens  # noqa: E731
+    long_tr = [e for e in v5_tr if THREE_RE.search(e) and fit_b(e) and prompt_of(e) not in bench_prompts and prompt_of(e) not in tr_p]
+    long_va = [e for e in v5_va if THREE_RE.search(e) and fit_b(e)]
+    rng.shuffle(long_tr)
+    long_tr, long_va = long_tr[: a.flair_long_v5], long_va[:100]
+    new_b = len(fl_tr) + len(long_tr)
+    n_rep_b = round(new_b * a.replay_frac / (1 - a.replay_frac))
+    rep_b = rep_pool[n_rep: n_rep + n_rep_b]  # different replay examples from phase A
+    rep_b_va = [e for e in rep_va_pool[300:400] if prompt_of(e) not in tr_p]
+    train_b = fl_tr + long_tr + rep_b
+    val_b = fl_va + long_va + rep_b_va
+    rng.shuffle(train_b)
+    rng.shuffle(val_b)
+    trb_path = os.path.join(a.out_dir, "cosmic_omni_v6_flair_train.txt")
+    vab_path = os.path.join(a.out_dir, "cosmic_omni_v6_flair_val.txt")
+    open(trb_path, "w", encoding="utf-8", newline="\n").write("\n\n".join(train_b) + "\n")
+    open(vab_path, "w", encoding="utf-8", newline="\n").write("\n\n".join(val_b) + "\n")
+    trb_p = {prompt_of(e) for e in train_b}
+    summary["flair_phase"] = dict(
+        train_examples=len(train_b), val_examples=len(val_b), flair=len(fl_tr), long_v5_threejs=len(long_tr),
+        replay=len(rep_b), replay_frac=round(len(rep_b) / len(train_b), 4),
+        train_tokens=sum(sum(tok.sft_lengths(e)) for e in train_b),
+        max_example_tokens=max(sum(tok.sft_lengths(e)) for e in train_b),
+        bench_prompts_in_train=len(bench_prompts & trb_p), val_prompts_in_train=len({prompt_of(e) for e in val_b} & (trb_p | tr_p)),
+        flair_stats=fst, train_mb=round(os.path.getsize(trb_path) / 1e6, 2))
+    summary["seconds"] = round(time.time() - t0, 1)
     json.dump(summary, open(os.path.join(a.out_dir, "cosmic_omni_v6_stats.json"), "w"), indent=2)
     print(json.dumps(summary, indent=2))
 
