@@ -83,6 +83,9 @@ static TEMP_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::n
 const PROMPT_SEP: &str = "<<<COSMIC_PROMPT>>>";
 static SEQ_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static BATCH_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+// --eval-examples N: how many val examples the initial / final / 4-bit evals score in --aligned mode
+// (0 = the whole val set). Default 256. Running evals during training score a fixed 24-example subset.
+static EVAL_EXAMPLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(256);
 
 #[cfg(feature = "gpu")]
 #[allow(clippy::too_many_arguments)]
@@ -244,7 +247,21 @@ fn run_gpu_mode(
             } else {
                 char_vocab.unwrap().encode(pr)
             };
-            let max_new = max_gen_tokens.max(16);
+            // The sampler runs at most T-1 tokens of context. Sliding that window would drop the start of the
+            // prompt (and the recurrent state restarts from the cut), so generation is capped to fit instead.
+            if p_ids.len() + 1 >= t {
+                eprintln!("  [WARN] prompt {} is {} tokens, longer than --seq {} allows: skipped (raise --seq)", i, p_ids.len(), t);
+                if batch_file { println!("
+<<<COSMIC_SAMPLE {}>>>
+{}
+<<<COSMIC_END>>>", i, pr); }
+                continue;
+            }
+            let room = t - 1 - p_ids.len();
+            let max_new = max_gen_tokens.max(16).min(room);
+            if max_gen_tokens > room {
+                eprintln!("  [WARN] prompt {}: --max-tokens {} capped to {} so the prompt stays in context (raise --seq to allow more)", i, max_gen_tokens, room);
+            }
             // Generate in short chunks and stop as soon as `<|eot|>` appears (it is
             // multi-token under BPE, so the CUDA sampler can't detect it itself).
             const CHUNK: usize = 32;
@@ -255,8 +272,8 @@ fn run_gpu_mode(
             let mut chunk_idx = 0u64;
             while generated < max_new {
                 let n = CHUNK.min(max_new - generated);
-                let start = seq.len().saturating_sub(ctx_max);
-                let ctx = &seq[start..];
+                debug_assert!(seq.len() <= ctx_max);
+                let ctx = &seq[..];
                 let mut out_buf = vec![0u16; ctx.len() + n + 4];
                 unsafe {
                     gpu_ffi::cosmic_gpu_sample(ctx.as_ptr(), ctx.len() as i32, out_buf.as_mut_ptr(), n as i32, infer_temp, 200 + i as u64 * 1000 + chunk_idx);
@@ -316,13 +333,26 @@ fn run_gpu_mode(
     let mut h_tgt = vec![0u16; n];
 
     let use_sft = !sft_train.is_empty();
-    let eval_gpu = |batches: usize, idx_buf: &mut [u16], tgt_buf: &mut [u16]| -> f32 {
+    // Fixed evaluation order: one seeded permutation of the val set, so every eval (running, final, 4-bit,
+    // and across checkpoints) scores the SAME examples, each at most once. An eval of `examples` scores the
+    // first `examples` of that order (0 = all), rounded up to whole batches.
+    let val_order: Vec<usize> = {
+        let mut o: Vec<usize> = (0..sft_val.len()).collect();
+        let mut prng = Rng::new(999);
+        for i in (1..o.len()).rev() { o.swap(i, prng.usize_range(i + 1)); }
+        o
+    };
+    let eval_gpu = |examples: usize, idx_buf: &mut [u16], tgt_buf: &mut [u16]| -> f32 {
         let mut vrng = Rng::new(999);
         let mut sum = 0.0f32;
-        for _ in 0..batches {
+        let pool = if use_sft && !sft_val.is_empty() { sft_val.len() } else { usize::MAX };
+        let want = if examples == 0 { pool } else { examples.min(pool) };
+        // Raw-text (non --aligned) evals score random windows: keep at least 8 batches so they stay stable.
+        let batches = if pool == usize::MAX { ((want + b - 1) / b).max(8) } else { ((want + b - 1) / b).max(1) };
+        for bt in 0..batches {
             for bi in 0..b {
                 if use_sft && !sft_val.is_empty() {
-                    let ex = &sft_val[vrng.usize_range(sft_val.len())];
+                    let ex = &sft_val[val_order[(bt * b + bi) % val_order.len()]];
                     fill_sft_slot(ex, t, &mut idx_buf[bi * t..(bi + 1) * t], &mut tgt_buf[bi * t..(bi + 1) * t]);
                 } else {
                     let s = vrng.usize_range(max_va);
@@ -341,7 +371,13 @@ fn run_gpu_mode(
         );
     }
 
-    let init_bpt = eval_gpu(2, &mut h_idx, &mut h_tgt);
+    let eval_full = EVAL_EXAMPLES.load(std::sync::atomic::Ordering::Relaxed);
+    const EVAL_RUNNING: usize = 24;
+    if use_sft {
+        let n_full = if eval_full == 0 { sft_val.len() } else { eval_full.min(sft_val.len()) };
+        println!("  [EVAL] initial / final / 4-bit evals score {} fixed val examples; running evals score the first {} of them", n_full, EVAL_RUNNING.min(n_full));
+    }
+    let init_bpt = eval_gpu(eval_full, &mut h_idx, &mut h_tgt);
     println!(
         "  [t={:.2}m] initial val_BPT = {:.4} | equiv val_BPC = {:.4}",
         offset_sec / 60.0, init_bpt, init_bpt as f64 / chars_per_tok
@@ -394,8 +430,7 @@ fn run_gpu_mode(
         if el >= next_log {
             let tps = (total_toks as f64) / el;
             let cps = tps * chars_per_tok;
-            let eval_b = if preset == "10m" { 8 } else { 3 };
-            let vbpt = eval_gpu(eval_b, &mut h_idx, &mut h_tgt);
+            let vbpt = eval_gpu(EVAL_RUNNING, &mut h_idx, &mut h_tgt);
             println!(
                 "  [Cosmic v0.7 {}] t={:5.2}m | step={:4} | lr={:.2e} | {:6.0} tok/s ({:7.0} chars/s!) | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
                 preset, tot_m, step, lr, tps, cps, tr_bpt as f64 / chars_per_tok, vbpt as f64 / chars_per_tok, total_recalls / 1_000, total_wipes
@@ -424,7 +459,7 @@ fn run_gpu_mode(
             assert!(rc_cb == 0, "Failed to export milestone codebook {} (code {})", cb_tmp, rc_cb);
             fs::rename(&cb_tmp, &cb_final).expect("Failed atomic rename for milestone cb");
 
-            let vbpt_m = eval_gpu(4, &mut h_idx, &mut h_tgt);
+            let vbpt_m = eval_gpu(EVAL_RUNNING, &mut h_idx, &mut h_tgt);
             println!(
                 "  [MILESTONE {} SAVED] t={:.2}m | step={} | val_BPC={:.4} | ckpt={} ({:.1} MB) | cb{}={} ({:.1} MB, RMSE={:.5})",
                 m_tag, tot_m, step, vbpt_m as f64 / chars_per_tok, ckpt_final, sz_mb, cb_bits, cb_final, cb_mb, rmse
@@ -435,8 +470,7 @@ fn run_gpu_mode(
     }
 
     let total_sec = t0.elapsed().as_secs_f64();
-    let final_eval_b = if preset == "10m" { 24 } else { 6 };
-    let final_bpt = eval_gpu(final_eval_b, &mut h_idx, &mut h_tgt);
+    let final_bpt = eval_gpu(eval_full, &mut h_idx, &mut h_tgt);
     let final_bpc = final_bpt as f64 / chars_per_tok;
     let avg_tps = (total_toks as f64) / total_sec;
     let avg_cps = avg_tps * chars_per_tok;
@@ -468,7 +502,7 @@ fn run_gpu_mode(
         let cpath_final = CString::new(export_cb_path).expect("Invalid codebook reload path");
         let rc_load = unsafe { gpu_ffi::cosmic_gpu_load_codebook(cpath_final.as_ptr()) };
         assert!(rc_load == 0, "Failed to reload Cosmic Codebook {} (code {})", export_cb_path, rc_load);
-        let cb_bpt = eval_gpu(final_eval_b, &mut h_idx, &mut h_tgt);
+        let cb_bpt = eval_gpu(eval_full, &mut h_idx, &mut h_tgt);
         let cb_bpc = cb_bpt as f64 / chars_per_tok;
         println!(
             "  [COSMIC COMPRESSION {}-bit] Exported {} ({:.2} MB vs {:.2} MB BF16 = {:.2}x smaller!) | RMSE={:.5} | Post-Compression val_BPC = {:.4} (delta={:+.4})",
@@ -705,6 +739,9 @@ fn main() {
             i += 2;
         } else if args[i] == "--seq" && i + 1 < args.len() {
             SEQ_OVERRIDE.store(args[i + 1].parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
+        } else if args[i] == "--eval-examples" && i + 1 < args.len() {
+            EVAL_EXAMPLES.store(args[i + 1].parse().unwrap_or(256), std::sync::atomic::Ordering::Relaxed);
             i += 2;
         } else if args[i] == "--batch" && i + 1 < args.len() {
             BATCH_OVERRIDE.store(args[i + 1].parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);

@@ -1,0 +1,542 @@
+{
+ "summary": {
+  "name": "125m_partial",
+  "prompts": 40,
+  "answered": 11,
+  "has_code": 11,
+  "runs": 3,
+  "passed": 0,
+  "by_gen": {
+   "gen_object_function": {
+    "n": 14,
+    "runs": 3,
+    "passed": 0
+   },
+   "gen_module": {
+    "n": 10,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_compound": {
+    "n": 3,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_picking": {
+    "n": 3,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_particles": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_instanced": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_keyboard": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_lighting": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_edit": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   }
+  }
+ },
+ "rows": [
+  {
+   "id": 0,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nCreate a glowing neon green (0x22c55e) central sphere of radius 1.2 at y=2.2 with a matching PointLight.\nCreate a smaller amber (0xfbbf24) moon of radius 0.31 and update its x/z each frame using cos/sin at orbit radius 3.2 and speed 1.8 and speed 1.\n</think>\n```\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 1,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nUse a dictionary `seen` mapping each value to its index. For each `(i, num)`, check if `target - num` is already in `seen`.\n</think>\n```python\ndef two_sum(nums: list[int], target: int) -> tuple[int, int] | None:\n    seen: dict[int, int] = {}\n    for i, num in enumerate(nums):\n        need = target - num\n        if need in seen:\n            return (seen[need], i)\n        seen[num] = i\n    return None\n```\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 2,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nCreate a glowing gold (0xf59e0b) central sphere of radius 1.4 at y=2.4 with a matching PointLight.\nCreate a smaller amber (0xfbbf24) moon of radiusing and update its x/z each frame using cos/sin at orbit radius 3.2 and speed 1.3.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addOrbitingMoon(scene) {\n  const core = new THREE.Mesh(\n    new THREE.SphereGeometry(1.4, 32, 32),\n    new THREE.MeshStandardMaterial({\n      color: 0x10b981,\n      emissive: 0xef4444,\n      emissiveIntensity: 1.6,\n      roughness: 0.2,\n      metalness: 0.5,\n    })\n  );\n  ring.position.y = 2.4;\n  scene.add(ring);\n\n  const glowLight = new THREE.PointLight(0xfbbf24, 3.0, 14);\n  glowLight.position.copy(ring.position);\n  scene.add(glowLight);\n\n  return { ring, glowLight };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: ring is not defined"
+   ],
+   "runs": false
+  },
+  {
+   "id": 3,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\n<think>\nllocate a Float32Array of length 1000 * 3, fill random (x, y, z) positions in [-40.0, 40.0], attach it as a BufferAttribute on BufferGeometry, and render with THREE.Points and PointsMaterial in crimson (0xef4444).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createParticleCloud(scene, count = 2000, spread = 80) {\n  const positions = new Float32Array(count * 3);\n  for (let i = 0; i < count * 3; i++) {\n    positions[i] = (Math.random() - 0.5) * spread;\n  }\n  const geo = new THREE.BufferGeometry();\n  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));\n  const mat = new THREE.PointsMaterial({\n    color: 0xff6b4a,\n    size: 0.12,\n    transparent: true,\n    opacity: 0.85,\n  });\n  const points = new THREE.Points(geo, mat);\n  scene.add(points);\n  return points;\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected >= 1 CapsuleGeometry color 0xfbbf24 MeshStandardMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 4,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nAllocate a Float32Array of length 2, then 3 * 3, z) positions in [-15.0, 15.0], attach it as a BufferAttribute on BufferGeometry, and render with THREE.Points and PointsMaterial in crimson (0xef4444).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createParticleCloud(scene, count = 2000, spread = 30) {\n  const positions = new Float32Array(count * 3);\n  for (let i = 0; i < count * 3; i++) {\n    positions[i] = (Math.random() - 0.5) * spread;\n  }\n  const geo = new THREE.BufferGeometry();\n  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));\n  const mat = new THREE.PointsMaterial({\n    color: 0xef4444,\n    size: 0.14,\n    transparent: true,\n    opacity: 0.85,\n  });\n  const points = new THREE.Points(geo, mat);\n  scene.add(points);\n  return points;\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected >= 10 CapsuleGeometry color 0xffffff MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 5,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nCreate a glowing gold (0xf59e0b) central sphere of radius 1.3 at y=2.2, hang a thin rod and a new THREE.SphereGeometry(1.1, 32, 32), position it above a shadow-receiving floor, rotate sphere each frame, and handle window resize.\n</think>\n```javascript\nimport * as THREE from 'three';\nimport { OrbitControls } from 'three/addons/controls/OrbitControls.js';\n\nconst scene = new THREE.Scene();\nscene.background = new THREE.Color(0x0b0f19);\n\nconst camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);\ncamera.position.set(3.5, 2.8, 5.0);\n\nconst renderer = new THREE.WebGLRenderer({ antialias: true });\nrenderer.setSize(window.innerWidth, window.innerHeight);\nrenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));\nrenderer.shadowMap.enabled = true;\nrenderer.shadowMap.type = THREE.PCFSoftShadowMap;\ndocument.body.appendChild(renderer.domElement);\n\nconst controls = new OrbitControls(camera, renderer.domElement);\ncontrols.enableDamping = true;\n\nconst floor = new THREE.Mesh(\n  new THREE.PlaneGeometry(20, 20),\n  new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 })\n);\nfloor.rotation.x = -Math.PI / 2;\nfloor.receiveShadow = true;\nscene.add(floor);\n\nconst cone = new THREE.Mesh(\n  new THREE.ConeGeometry(1.0, 2.4, 32),\n  new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.3, roughness: 0.25 })\n);\nsphere.position.y = 1.4;\nsphere.castShadow = true;\nscene.add(sphere);\n",
+   "pass": false,
+   "errors": [
+    "runtime error: sphere is not defined"
+   ],
+   "runs": false
+  },
+  {
+   "id": 6,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nUse `zip(*matrix)` to group elements column-by-column and convert each tuple back to a list.\n</think>\n```python\ndef transpose(matrix: list[list[int]]) -> list[list[int]]:\n    return [list(col) for col in zip(*matrix)]\n```\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 7,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nUse the built-in `structuredClone(obj)` for a clean deep copy.\n</think>\n```python\ndef is_palindrome(s: str) -> bool:\n    cleaned = ''.join(ch.lower() for ch in s if ch.isalnum())\n    return cleaned == cleaned[::-1]\n```\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 8,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nAllocate a Float32Array of length 2, then 500 * 3, z) positions in [-40.0, 40.0], attach it as a BufferAttribute on BufferGeometry, and render with THREE.Points and PointsMaterial in cobalt (0x2563eb).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createParticleCloud(scene, count = 2000, spread = 30) {\n  const positions = new Float32Array(count * 3);\n  for (let i = 0; i < count * 3; i++) {\n    positions[i] = (Math.random() - 0.5) * spread;\n  }\n  const geo = new THREE.BufferGeometry();\n  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));\n  const mat = new THREE.PointsMaterial({\n    color: 0x10b981,\n    size: 0.13,\n    transparent: true,\n    opacity: 0.85,\n  });\n  const points = new THREE.Points(geo, mat);\n  scene.add(points);\n  return points;\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected >= 12 CapsuleGeometry color 0xcbd5e1 MeshPhysicalMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 9,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nPa `THREE.Group` and the origin, place the orbiting sphere at `x = orbitRadius`, and rotate `pivot.rotation.y += speed * dt` each frame.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nfunction createOrbitingSphere(scene) {\n  const pivot = new THREE.Group();\n  scene.add(pivot);\n\n  const orbiter = new THREE.Mesh(\n    new THREE.SphereGeometry(0.5, 32, 32),\n    new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.3, metalness: 0.4 })\n  );\n  orbiter.position.set(4.0, 1.5, 0);\n  orbiter.castShadow = true;\n  pivot.add(orbiter);\n\n  return (dt) => {\n    pivot.rotation.y += 1.0 * dt;\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: module does not export function spawnRosePyramids (exports: none)"
+   ],
+   "runs": false
+  },
+  {
+   "id": 10,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nCreate a glowing gold (0xf59e0b) central sphere of radius 1.2 at y=2.2 with a matching PointLight.\nCreate a smaller lime (0x84cc16) moon of radius 0.3 and update its x/z each frame using cos/sin at orbit radius 3.2 and speed 1.3.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addBouncingOrb(scene) {\n  const core = new THREE.Mesh(\n    new THREE.SphereGeometry(1.4, 32, 32),\n    new THREE.MeshStandardMaterial({\n      color: 0x10b981,\n      emissive: 0xef4444,\n      emissiveIntensity: 1.6,\n      roughness: 0.2,\n      metalness: 0.5,\n    })\n  );\n  ring.position.y = 2.4;\n  scene.add(ring);\n\n  const glowLight = new THREE.PointLight(0xfbbf24, 3.0, 14);\n  glowLight.position.copy(ring.position);\n  scene.add(glowLight);\n\n  return { ring, glowLight };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: ring is not defined"
+   ],
+   "runs": false
+  },
+  {
+   "id": 11,
+   "gen": "gen_object_function",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 12,
+   "gen": "gen_object_function",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 13,
+   "gen": "gen_object_function",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 14,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 15,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 16,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 17,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 18,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 19,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 20,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 21,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 22,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 23,
+   "gen": "gen_module",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 24,
+   "gen": "gen_compound",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 25,
+   "gen": "gen_compound",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 26,
+   "gen": "gen_compound",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 27,
+   "gen": "gen_picking",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 28,
+   "gen": "gen_picking",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 29,
+   "gen": "gen_picking",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 30,
+   "gen": "gen_particles",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 31,
+   "gen": "gen_particles",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 32,
+   "gen": "gen_instanced",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 33,
+   "gen": "gen_instanced",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 34,
+   "gen": "gen_keyboard",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 35,
+   "gen": "gen_keyboard",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 36,
+   "gen": "gen_lighting",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 37,
+   "gen": "gen_lighting",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 38,
+   "gen": "gen_edit",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  },
+  {
+   "id": 39,
+   "gen": "gen_edit",
+   "answered": false,
+   "has_code": false,
+   "answer": "",
+   "pass": false,
+   "errors": [
+    "no sample"
+   ],
+   "runs": false
+  }
+ ]
+}
