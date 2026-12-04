@@ -52,6 +52,15 @@ All models pass strict zero-leakage causality verification (`past_diff == 0.00e+
 | `FlashRoPE-TF` (`O(T²)` FlashAttention) | `1.17M` | `1.46%` (`15 / 1,024`) |
 | **`Cosmic` Zero-Attn + `knowledge.rs` Bus** | **`1.06M`** | **`100.00%` (`1,024 / 1,024`)** |
 
+> **Correction (2026-12-04):** The `100.00%` result above was measured with the PyTorch prototype in `receipt2_needle_recall.py`, which recalls the state *after* the previous occurrence of the current token. The shipped CUDA kernel in `v0.5`–`v0.7` recalled the state *at* the previous occurrence instead, which cannot encode what followed it. Re-running the same probe through the real Rust + CUDA engine (`cosmic --gpu --needle 90`, `1.39M` params, 90 s, 1,024 unseen queries):
+>
+> | `knowledge.rs` lookup in the CUDA engine | Recall Accuracy |
+> | :--- | :---: |
+> | Shipped `v0.5`–`v0.7` kernel (`--kn-legacy`) | `1.56%` (`16 / 1,024`, chance = 1/64) |
+> | **Fixed induction kernel (default from now on)** | **`100.00%` (`1,024 / 1,024`)** |
+>
+> Published `v0.5`–`v0.7` checkpoints were trained with the old kernel and still load and evaluate exactly as before (their file headers select it automatically).
+
 ---
 
 ![Cosmic 1.024B Scaling on 8 GB VRAM & 10M TinyStories Record](assets/cosmic_1b_scaling_and_tinystories.png)

@@ -206,7 +206,7 @@ impl CosmicModel {
         act1_out: &mut [f32],
         pre2_out: &mut [f32],
         act2_out: &mut [f32],
-    ) {
+    ) -> Option<(u16, f32)> {
         let d = self.cfg.dim;
         let h = self.cfg.hidden;
         let v = self.cfg.vocab_size;
@@ -240,17 +240,22 @@ impl CosmicModel {
         h_in_out[2 * d..3 * d].copy_from_slice(&scoped.slow_summary);
         grid.read_soft(&r_probs, &c_probs, &mut h_in_out[3 * d..4 * d]);
 
-        // Surgical parameterized handshake with knowledge.rs (direct index, flush + @OK!)
-        if let Some(rec) = archive.query_surgical(tok) {
+        // Induction recall with knowledge.rs: records[tok] holds the role of the token that
+        // FOLLOWED the most recent earlier occurrence of `tok` (stored below, keyed by prev_tok),
+        // so the model sees "last time after A came B". Returns (B, freshness) for backprop.
+        let kn_hit = if let Some(rec) = archive.query_surgical(tok) {
             let age = step_idx.saturating_sub(rec.last_step) as f32;
             let freshness = (-age * 0.015).exp();
             for i in 0..d {
                 h_in_out[4 * d + i] = rec.role_vec[i] * freshness;
             }
+            let follower = rec.next_token_id;
             archive.ack_flush(META_OK);
+            Some((follower, freshness))
         } else {
             h_in_out[4 * d..5 * d].fill(0.0);
-        }
+            None
+        };
 
         // Layer 1: pre1 = W1 @ h_in + b1; act1 = silu(pre1)
         for j in 0..h {
@@ -287,7 +292,11 @@ impl CosmicModel {
 
         scoped.record_flushed(tok, step_idx, e);
         grid.write_soft(&r_probs, &c_probs, 0.35, &role_vec);
-        archive.store(tok, step_idx, prev_tok, &role_vec);
+        // Key = previous token, value = this token's role: "after prev_tok came tok".
+        // Stored after the query above, so the recall at step t only ever sees steps < t.
+        if step_idx > 0 {
+            archive.store(prev_tok, step_idx, tok, &role_vec);
+        }
 
         // Native internal WIPE check (zero external harness!)
         if step_idx > 0 && step_idx % 64 == 0 {
@@ -298,6 +307,7 @@ impl CosmicModel {
                 execute_internal_wipe(grid, wipe_stats, 3);
             }
         }
+        kn_hit
     }
 
     /// Compute exact analytical gradients on one streaming segment (thread-safe & immutable `&self`).
@@ -335,7 +345,7 @@ impl CosmicModel {
             let prev_tok = if t > 0 { tokens[t - 1] } else { 0 };
             let target = tokens[t + 1] as usize;
 
-            self.step_forward(
+            let kn_hit = self.step_forward(
                 tok, prev_tok, t,
                 &mut scoped, &mut grid, &mut archive, &mut wipe_stats,
                 &mut logits, &mut h_in, &mut pre1, &mut act1, &mut pre2, &mut act2,
@@ -410,6 +420,23 @@ impl CosmicModel {
                 for i in 0..d {
                     let g_r = 0.20 * d_h_in[3 * d + i];
                     for j in 0..d { ga.g_w_role[i * d + j] += g_r * pe[j]; }
+                }
+            }
+            // Exact gradient of the knowledge.rs stream: input = fresh * tanh(W_role @ e_follower).
+            if let Some((follower, fresh)) = kn_hit {
+                let fe_start = (follower as usize) * d;
+                let fe = &self.tok_emb[fe_start..fe_start + d];
+                for i in 0..d {
+                    let w = &self.w_role[i * d..(i + 1) * d];
+                    let mut s = 0.0f32;
+                    for j in 0..d { s += w[j] * fe[j]; }
+                    let r = s.tanh();
+                    let g_s = d_h_in[4 * d + i] * fresh * (1.0 - r * r);
+                    if g_s == 0.0 { continue; }
+                    for j in 0..d {
+                        ga.g_w_role[i * d + j] += g_s * fe[j];
+                        ga.g_tok_emb[fe_start + j] += g_s * w[j];
+                    }
                 }
             }
         }

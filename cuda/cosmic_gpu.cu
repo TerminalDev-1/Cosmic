@@ -95,6 +95,22 @@ __device__ __forceinline__ float hash_u01(uint32_t seed) {
     return (float)(h >> 8) * (1.0f / 16777216.0f);
 }
 
+// Unbiased stochastic rounding to the INT8 grid [-127, 127]: E[result] == x.
+// Momentum must use this, not round-to-nearest: with Zero-VRAM gradient accumulation each
+// micro-batch adds only (1 - beta1) / accum of its gradient to m, which is often < 0.5 of an
+// INT8 step, so round-to-nearest silently threw those contributions away.
+__device__ __forceinline__ int8_t quant_i8_sr(float x, uint32_t seed) {
+    float lo = floorf(x);
+    float q = lo + (hash_u01(seed) < (x - lo) ? 1.0f : 0.0f);
+    return (int8_t)fmaxf(-127.0f, fminf(127.0f, q));
+}
+
+// FP16-stored block scales: quantize against the value that is actually written to memory,
+// so dequantize(quantize(x)) uses the same scale (previously off by up to ~0.05% per update).
+__device__ __forceinline__ float half_roundtrip(float x) {
+    return __half2float(__float2half(x));
+}
+
 __global__ void fp32_to_bf16_kernel(const float* __restrict__ src, __nv_bfloat16* __restrict__ dst, size_t N) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < N) dst[i] = __float2bfloat16(src[i]);
@@ -122,8 +138,9 @@ __global__ void quantize_bf16_to_block64_i8_kernel(
     __syncthreads();
     for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_abs[tid] = fmaxf(sm_abs[tid], sm_abs[tid + st]); __syncthreads(); }
     if (tid == 0) {
-        s_scale = fmaxf(sm_abs[0], 1e-6f);
-        dst_scale[blk_id] = __float2half(s_scale);
+        float s_exact = fmaxf(sm_abs[0], 1e-6f);
+        dst_scale[blk_id] = __float2half(s_exact);
+        s_scale = fmaxf(half_roundtrip(s_exact), 1e-7f);
     }
     __syncthreads();
     if (valid) {
@@ -306,9 +323,15 @@ __global__ void cosmic_memory_fwd_fused_kernel(
     if (d == 0 && local_wipes > 0 && wipe_counter) atomicAdd(wipe_counter, local_wipes);
 }
 
+// Backward of the gated recurrence, including the WIPE shrink.
+// Forward per step:  pre_t = a_t * s_{t-1} + (1 - a_t) * u_t ;  s_t = c_t * pre_t
+// where c_t = 0.65 when WIPE fires at step t, else 1 (the firing decision itself has no gradient).
+// Pass 1 replays the forward in FP32 into state_f32 (exactly the forward's arithmetic, so the
+// WIPE decisions match bit-for-bit) instead of reading back the BF16-rounded states.
+// Pass 2 runs the reverse sweep with the exact s_{t-1} and the c_t factor.
 __global__ void cosmic_memory_bwd_fused_kernel(
     const float* __restrict__ dmem, const float* __restrict__ ug,
-    const __nv_bfloat16* __restrict__ mem_out_bf16, float* __restrict__ dug,
+    float* __restrict__ state_f32, float* __restrict__ dug,
     int B, int T, int D
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -316,9 +339,22 @@ __global__ void cosmic_memory_bwd_fused_kernel(
     int d = idx % D, b = idx / D;
     float base_a = channel_decay(d, D);
     float base_forget = 1.0f - base_a;
+    size_t row_base = (size_t)b * T;
+
+    float state = 0.0f;
+    for (int t = 0; t < T; t++) {
+        size_t row = row_base + (size_t)t;
+        float u = ug[row * (2 * D) + d];
+        float g_in = ug[row * (2 * D) + D + d];
+        float g = 1.0f / (1.0f + expf(-g_in));
+        float forget = base_forget * (0.25f + 1.75f * g);
+        float a = fmaxf(0.0f, 1.0f - forget);
+        state = a * state + (1.0f - a) * u;
+        if ((t & 127) == 127 && fabsf(state) > 3.5f) state *= 0.65f;
+        state_f32[row * D + d] = state;
+    }
 
     float dstate = 0.0f;
-    size_t row_base = (size_t)b * T;
     for (int t = T - 1; t >= 0; t--) {
         size_t row = row_base + (size_t)t;
         dstate += dmem[row * D + d];
@@ -327,7 +363,9 @@ __global__ void cosmic_memory_bwd_fused_kernel(
         float g = 1.0f / (1.0f + expf(-g_in));
         float forget = base_forget * (0.25f + 1.75f * g);
         float a = fmaxf(0.0f, 1.0f - forget);
-        float s_prev = (t > 0) ? __bfloat162float(mem_out_bf16[(row - 1) * D + d]) : 0.0f;
+        float s_prev = (t > 0) ? state_f32[(row - 1) * D + d] : 0.0f;
+        float pre = a * s_prev + (1.0f - a) * u;
+        if ((t & 127) == 127 && fabsf(pre) > 3.5f) dstate *= 0.65f; // d s_t / d pre_t = c_t
         dug[row * (2 * D) + d] = dstate * (1.0f - a);
         float da = dstate * (s_prev - u);
         float dg = (forget < 1.0f) ? (da * (-1.75f * base_forget)) : 0.0f;
@@ -339,72 +377,92 @@ __global__ void cosmic_memory_bwd_fused_kernel(
 // ---------------------------------------------------------------------------
 // 4. DIRECT-INDEXED SURGICAL knowledge.rs GPU KERNEL (8,192 vocab in 16 KB SRAM!)
 // ---------------------------------------------------------------------------
+// Lookup modes:
+//   legacy = 0 (induction, default for new models): at position t holding token A, recall the
+//     state of the position that FOLLOWED the most recent earlier occurrence of A. That state has
+//     seen the token that came after A last time, so the model can copy "A -> B" pairs
+//     (hex colors, identifiers, key -> value). Same lookup as receipt2_needle_recall.py.
+//   legacy = 1 (pre-fix, kept only so CSM6/CSM7/CCB6 checkpoints trained with it still load and
+//     evaluate exactly as before): recall the state AT the most recent earlier occurrence of A.
+//     That state only contains context up to A, never what followed it.
+// Both modes only ever read positions < t, so they are strictly causal.
+// The trailing __syncthreads() in each loop iteration is required: without it, thread 0 can
+// overwrite s_lp for step t+1 while threads in other warps are still reading it for step t.
+static int g_kn_legacy = 0;
+
+__device__ __forceinline__ int kn_lookup_step(int16_t* key_pos, const uint16_t* idx_b, int t, int legacy) {
+    int tok = (int)idx_b[t];
+    int lp = (tok < KN_MAX_VOCAB) ? (int)key_pos[tok] : -1;
+    if (legacy) {
+        if (tok < KN_MAX_VOCAB) key_pos[tok] = (int16_t)t;
+    } else if (t > 0) {
+        int prev = (int)idx_b[t - 1];
+        if (prev < KN_MAX_VOCAB) key_pos[prev] = (int16_t)t;
+    }
+    return lp;
+}
+
 __global__ void knowledge_surgical_fwd_bf16_kernel(
     const uint16_t* __restrict__ idx, const float* __restrict__ role_in,
     __nv_bfloat16* __restrict__ kn_out_bf16, int* __restrict__ recall_counter,
-    int B, int T, int KN_D
+    int B, int T, int KN_D, int legacy
 ) {
     int b = blockIdx.x;
     int d = threadIdx.x;
     if (b >= B || d >= KN_D) return;
 
-    __shared__ int16_t last_pos[KN_MAX_VOCAB];
-    __shared__ int16_t s_lp;
-    for (int i = d; i < KN_MAX_VOCAB; i += KN_D) last_pos[i] = -1;
+    __shared__ int16_t key_pos[KN_MAX_VOCAB];
+    __shared__ int s_lp;
+    for (int i = d; i < KN_MAX_VOCAB; i += KN_D) key_pos[i] = -1;
     __syncthreads();
 
     int local_hits = 0;
     size_t b_off = (size_t)b * T;
     for (int t = 0; t < T; t++) {
         if (d == 0) {
-            int tok = (int)idx[b_off + t];
-            int16_t lp = (tok < KN_MAX_VOCAB) ? last_pos[tok] : (int16_t)-1;
+            int lp = kn_lookup_step(key_pos, idx + b_off, t, legacy);
             s_lp = lp;
-            if (tok < KN_MAX_VOCAB) last_pos[tok] = (int16_t)t;
             if (lp >= 0) local_hits++;
         }
         __syncthreads();
-        int lp = (int)s_lp;
+        int lp = s_lp;
         float val = 0.0f;
         if (lp >= 0) {
             float age = (float)(t - lp);
-            float fresh = 1.0f / (1.0f + age * 0.0025f); // v0.7 long-range inverse-linear freshness (52x stronger @ 300 toks!)
+            float fresh = 1.0f / (1.0f + age * 0.0025f); // inverse-linear freshness (57% weight at 300 tokens)
             val = role_in[(b_off + (size_t)lp) * KN_D + d] * fresh;
         }
         kn_out_bf16[(b_off + (size_t)t) * KN_D + d] = __float2bfloat16(val);
+        __syncthreads();
     }
     if (d == 0 && recall_counter) atomicAdd(recall_counter, local_hits);
 }
 
 __global__ void knowledge_surgical_bwd_kernel(
     const uint16_t* __restrict__ idx, const float* __restrict__ dkn_out,
-    float* __restrict__ drole_in, int B, int T, int KN_D
+    float* __restrict__ drole_in, int B, int T, int KN_D, int legacy
 ) {
     int b = blockIdx.x;
     int d = threadIdx.x;
     if (b >= B || d >= KN_D) return;
 
-    __shared__ int16_t last_pos[KN_MAX_VOCAB];
-    __shared__ int16_t s_lp;
-    for (int i = d; i < KN_MAX_VOCAB; i += KN_D) last_pos[i] = -1;
+    __shared__ int16_t key_pos[KN_MAX_VOCAB];
+    __shared__ int s_lp;
+    for (int i = d; i < KN_MAX_VOCAB; i += KN_D) key_pos[i] = -1;
     size_t b_off = (size_t)b * T;
     for (int t = 0; t < T; t++) drole_in[(b_off + (size_t)t) * KN_D + d] = 0.0f;
     __syncthreads();
 
     for (int t = 0; t < T; t++) {
-        if (d == 0) {
-            int tok = (int)idx[b_off + t];
-            int16_t lp = (tok < KN_MAX_VOCAB) ? last_pos[tok] : (int16_t)-1;
-            s_lp = lp;
-            if (tok < KN_MAX_VOCAB) last_pos[tok] = (int16_t)t;
-        }
+        if (d == 0) s_lp = kn_lookup_step(key_pos, idx + b_off, t, legacy);
         __syncthreads();
-        int lp = (int)s_lp;
+        int lp = s_lp;
         if (lp >= 0) {
             float age = (float)(t - lp);
             float fresh = 1.0f / (1.0f + age * 0.0025f);
             drole_in[(b_off + (size_t)lp) * KN_D + d] += dkn_out[(b_off + (size_t)t) * KN_D + d] * fresh;
         }
+        __syncthreads();
     }
 }
 
@@ -722,15 +780,15 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_mabs[tid] = fmaxf(sm_mabs[tid], sm_mabs[tid + st]); __syncthreads(); }
     if (tid == 0) {
         float mmax = sm_mabs[0];
-        s_new_mscale = fmaxf(mmax, 1e-8f);
-        m_scale[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new_mscale * 1024.0f)));
+        __half stored = __float2half(fmaxf(0.0f, fminf(60000.0f, fmaxf(mmax, 1e-8f) * 1024.0f)));
+        m_scale[blk_id] = stored;
+        s_new_mscale = fmaxf(__half2float(stored) * (1.0f / 1024.0f), 1e-12f);
     }
     __syncthreads();
 
-    // 3. Re-quantize INT8 momentum; apply BF16-SR weight update ONLY on last micro-batch!
+    // 3. Re-quantize INT8 momentum (unbiased SR); apply BF16-SR weight update ONLY on last micro-batch!
     if (valid) {
-        float q = rintf((m / s_new_mscale) * 127.0f);
-        m_i8[idx] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q));
+        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)idx ^ 0x5bd1e995u);
 
         if (is_last_micro) {
             float w = __bfloat162float(w_bf16[idx]);
@@ -806,14 +864,14 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     __syncthreads();
     for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_mabs[tid] = fmaxf(sm_mabs[tid], sm_mabs[tid + st]); __syncthreads(); }
     if (tid == 0) {
-        s_new_mscale = fmaxf(sm_mabs[0], 1e-8f);
-        m_scale[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new_mscale * 1024.0f)));
+        __half stored = __float2half(fmaxf(0.0f, fminf(60000.0f, fmaxf(sm_mabs[0], 1e-8f) * 1024.0f)));
+        m_scale[blk_id] = stored;
+        s_new_mscale = fmaxf(__half2float(stored) * (1.0f / 1024.0f), 1e-12f);
     }
     __syncthreads();
 
     if (valid) {
-        float q = rintf((m / s_new_mscale) * 127.0f);
-        m_i8[idx] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q));
+        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)idx ^ 0x5bd1e995u);
     }
 
     if (is_last_micro) {
@@ -827,8 +885,9 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
         __syncthreads();
         for (int st = 32; st > 0; st >>= 1) { if (tid < st) sm_wabs[tid] = fmaxf(sm_wabs[tid], sm_wabs[tid + st]); __syncthreads(); }
         if (tid == 0) {
-            s_new_wscale = fmaxf(sm_wabs[0], 1e-6f);
-            w_scale[blk_id] = __float2half(s_new_wscale);
+            __half stored = __float2half(fmaxf(sm_wabs[0], 1e-6f));
+            w_scale[blk_id] = stored;
+            s_new_wscale = fmaxf(__half2float(stored), 1e-7f);
         }
         __syncthreads();
 
@@ -1060,7 +1119,7 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
     // 2. Direct-Indexed Surgical knowledge.rs v2 Archive Pull (8,192 vocab in 16 KB SRAM!)
     linear_fwd_bf16_in(G.h1_bf16, G.off_kn_in[l], G.blk_kn_in[l], G.kn_r, N, D, KN_D);
     knowledge_surgical_fwd_bf16_kernel<<<B, KN_D>>>(
-        d_idx, G.kn_r, G.kn_a_bf16, track_stats ? G.d_recalls : NULL, B, T, KN_D);
+        d_idx, G.kn_r, G.kn_a_bf16, track_stats ? G.d_recalls : NULL, B, T, KN_D, g_kn_legacy);
     linear_fwd_bf16_in(G.kn_a_bf16, G.off_kn_out[l], G.blk_kn_out[l], G.t3, N, KN_D, D);
     add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
 
@@ -1194,10 +1253,12 @@ EXPORT uint64_t cosmic_gpu_init(
 ) {
     cosmic_gpu_free();
     memset(&G, 0, sizeof(G));
+    g_kn_legacy = 0; // fresh models use the fixed induction lookup (loading an old checkpoint switches to legacy)
     if (L > MAX_LAYERS) { fprintf(stderr, "L > MAX_LAYERS\n"); exit(1); }
     if (E < 1 || E > MAX_EXPERTS) { fprintf(stderr, "E out of range [1..%d]\n", MAX_EXPERTS); exit(1); }
     if (TOP_K < 1 || TOP_K > E) TOP_K = (E >= 2) ? 2 : 1;
     if (V > KN_MAX_VOCAB) { fprintf(stderr, "V > KN_MAX_VOCAB (%d)\n", KN_MAX_VOCAB); exit(1); }
+    if (T > 32767) { fprintf(stderr, "T > 32767 (knowledge.rs stores int16 positions)\n"); exit(1); }
 
     G.V = V; G.B = B; G.T = T; G.L = L; G.D = D; G.F = F; G.KN_D = KN_D;
     G.E = E; G.TOP_K = TOP_K; G.step = 0;
@@ -1425,6 +1486,129 @@ EXPORT void cosmic_gpu_causality_qa(float* out_past_diff, float* out_fut_diff) {
     *out_fut_diff = fd;
 }
 
+// knowledge.rs lookup mode: 0 = induction (fixed, default for new models), 1 = legacy (pre-fix).
+EXPORT void cosmic_gpu_set_kn_legacy(int legacy) { g_kn_legacy = legacy ? 1 : 0; }
+EXPORT int cosmic_gpu_get_kn_legacy(void) { return g_kn_legacy; }
+
+// Known-answer test of the knowledge.rs CUDA kernels against a plain CPU reference.
+// Runs the real forward and backward kernels on a repeat-heavy random sequence (4 warps per
+// block, so the old s_lp race would show up as mismatches) and checks:
+//   - forward output == role[lp] * freshness, with lp from the reference lookup
+//   - backward gradient == reference scatter-add
+//   - in induction mode every hit satisfies idx[lp - 1] == idx[t] (recalls what FOLLOWED A)
+//   - in legacy mode every hit satisfies idx[lp] == idx[t]
+// Returns the number of failed checks (0 = pass). Independent of the model weights.
+EXPORT int cosmic_gpu_knowledge_selftest(int legacy, float* out_fwd_err, float* out_bwd_err, int* out_hits) {
+    const int B = 4, T = 2048, KN = 128, VOC = 48;
+    const size_t N = (size_t)B * T;
+    uint16_t* h_idx = (uint16_t*)malloc(N * sizeof(uint16_t));
+    float* h_role = (float*)malloc(N * KN * sizeof(float));
+    float* h_dkn = (float*)malloc(N * KN * sizeof(float));
+    float* h_out = (float*)malloc(N * KN * sizeof(float));
+    float* h_drole = (float*)malloc(N * KN * sizeof(float));
+    float* r_out = (float*)calloc(N * KN, sizeof(float));
+    float* r_drole = (float*)calloc(N * KN, sizeof(float));
+    uint64_t st = 0x243F6A8885A308D3ULL;
+    auto nxt = [&]() { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; };
+    for (size_t i = 0; i < N; i++) h_idx[i] = (uint16_t)(nxt() % VOC);
+    for (size_t i = 0; i < N * KN; i++) h_role[i] = (float)((int)(nxt() % 2001) - 1000) / 1000.0f;
+    for (size_t i = 0; i < N * KN; i++) h_dkn[i] = (float)((int)(nxt() % 2001) - 1000) / 1000.0f;
+
+    uint16_t* d_idx; float *d_role, *d_dkn, *d_drole, *d_outf; __nv_bfloat16* d_out; int* d_hits;
+    CUDA_CHECK(cudaMalloc(&d_idx, N * sizeof(uint16_t)));
+    CUDA_CHECK(cudaMalloc(&d_role, N * KN * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_dkn, N * KN * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_drole, N * KN * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_outf, N * KN * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_out, N * KN * sizeof(__nv_bfloat16)));
+    CUDA_CHECK(cudaMalloc(&d_hits, sizeof(int)));
+    CUDA_CHECK(cudaMemcpy(d_idx, h_idx, N * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_role, h_role, N * KN * sizeof(float), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_dkn, h_dkn, N * KN * sizeof(float), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemset(d_hits, 0, sizeof(int)));
+
+    knowledge_surgical_fwd_bf16_kernel<<<B, KN>>>(d_idx, d_role, d_out, d_hits, B, T, KN, legacy);
+    knowledge_surgical_bwd_kernel<<<B, KN>>>(d_idx, d_dkn, d_drole, B, T, KN, legacy);
+    bf16_to_fp32_kernel<<<(int)((N * KN + 255) / 256), 256>>>(d_out, d_outf, N * KN);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    int g_hits = 0;
+    CUDA_CHECK(cudaMemcpy(&g_hits, d_hits, sizeof(int), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(h_out, d_outf, N * KN * sizeof(float), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(h_drole, d_drole, N * KN * sizeof(float), cudaMemcpyDeviceToHost));
+
+    int fails = 0, ref_hits = 0;
+    for (int b = 0; b < B; b++) {
+        int key_pos[VOC];
+        for (int v = 0; v < VOC; v++) key_pos[v] = -1;
+        const uint16_t* ib = h_idx + (size_t)b * T;
+        for (int t = 0; t < T; t++) {
+            int tok = ib[t];
+            int lp = key_pos[tok];
+            if (legacy) key_pos[tok] = t;
+            else if (t > 0) key_pos[ib[t - 1]] = t;
+            if (lp < 0) continue;
+            ref_hits++;
+            if (lp >= t) fails++;                                // causality
+            if (legacy ? (ib[lp] != tok) : (lp < 1 || ib[lp - 1] != tok)) fails++; // semantics
+            float fresh = 1.0f / (1.0f + (float)(t - lp) * 0.0025f);
+            size_t rt = ((size_t)b * T + t) * KN, rl = ((size_t)b * T + lp) * KN;
+            for (int d = 0; d < KN; d++) {
+                r_out[rt + d] = h_role[rl + d] * fresh;
+                r_drole[rl + d] += h_dkn[rt + d] * fresh;
+            }
+        }
+    }
+    float fe = 0.0f, be = 0.0f;
+    for (size_t i = 0; i < N * KN; i++) {
+        float ef = fabsf(h_out[i] - r_out[i]);
+        if (ef > 0.0079f * fabsf(r_out[i]) + 1e-6f) fails++;    // BF16 output rounding
+        fe = fmaxf(fe, ef);
+        float eb = fabsf(h_drole[i] - r_drole[i]);
+        if (eb > 1e-4f * (1.0f + fabsf(r_drole[i]))) fails++;
+        be = fmaxf(be, eb);
+    }
+    if (g_hits != ref_hits) fails++;
+    *out_fwd_err = fe; *out_bwd_err = be; *out_hits = g_hits;
+
+    cudaFree(d_idx); cudaFree(d_role); cudaFree(d_dkn); cudaFree(d_drole);
+    cudaFree(d_outf); cudaFree(d_out); cudaFree(d_hits);
+    free(h_idx); free(h_role); free(h_dkn); free(h_out); free(h_drole); free(r_out); free(r_drole);
+    return fails;
+}
+
+__global__ void argmax_correct_kernel(
+    const float* __restrict__ logits, const uint16_t* __restrict__ targets,
+    int* __restrict__ correct, int* __restrict__ total, int N, int V
+) {
+    int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= N) return;
+    int tgt = (int)targets[row];
+    if (tgt == 0xFFFF || tgt >= V) return;
+    const float* lr = logits + (size_t)row * V;
+    int best = 0;
+    float bv = lr[0];
+    for (int v = 1; v < V; v++) if (lr[v] > bv) { bv = lr[v]; best = v; }
+    atomicAdd(total, 1);
+    if (best == tgt) atomicAdd(correct, 1);
+}
+
+// Exact-match (greedy argmax) accuracy over all unmasked target positions of one batch.
+EXPORT void cosmic_gpu_eval_accuracy(const uint16_t* h_idx, const uint16_t* h_tgt, int* out_correct, int* out_total) {
+    int B = G.B, T = G.T, N = B * T;
+    CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(G.d_tgt, h_tgt, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    forward_pass(B, T, G.d_idx, 0, 0);
+    int* d_cnt;
+    CUDA_CHECK(cudaMalloc(&d_cnt, 2 * sizeof(int)));
+    CUDA_CHECK(cudaMemset(d_cnt, 0, 2 * sizeof(int)));
+    argmax_correct_kernel<<<(N + 255) / 256, 256>>>(G.logits, G.d_tgt, d_cnt, d_cnt + 1, N, G.V);
+    int h[2] = {0, 0};
+    CUDA_CHECK(cudaMemcpy(h, d_cnt, 2 * sizeof(int), cudaMemcpyDeviceToHost));
+    cudaFree(d_cnt);
+    *out_correct = h[0];
+    *out_total = h[1];
+}
+
 // Micro-batch training step with Zero-VRAM Gradient Accumulation!
 // micro_idx in [0 .. accum_steps - 1]
 EXPORT float cosmic_gpu_train_micro_step(
@@ -1536,7 +1720,7 @@ EXPORT float cosmic_gpu_train_micro_step(
         // Direct-Indexed Surgical knowledge.rs backward
         linear_bwd_bf16in_and_step(G.dx, G.kn_a_bf16, G.off_kn_out[l], G.blk_kn_out[l],
             G.t1, N, KN_D, D, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
-        knowledge_surgical_bwd_kernel<<<B, KN_D>>>(G.d_idx, G.t1, G.t2, B, T, KN_D);
+        knowledge_surgical_bwd_kernel<<<B, KN_D>>>(G.d_idx, G.t1, G.t2, B, T, KN_D, g_kn_legacy);
         linear_bwd_bf16in_and_step(G.t2, G.h1_bf16, G.off_kn_in[l], G.blk_kn_in[l],
             G.t4, N, D, KN_D, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
@@ -1544,7 +1728,7 @@ EXPORT float cosmic_gpu_train_micro_step(
         linear_bwd_bf16in_and_step(G.dx, G.m_a_bf16, G.off_mem_out[l], G.blk_mem_out[l],
             G.t3, N, D, D, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
         cosmic_memory_bwd_fused_kernel<<<(B * D + blk - 1) / blk, blk>>>(
-            G.t3, G.ug_a, G.m_a_bf16, G.t1, B, T, D);
+            G.t3, G.ug_a, G.t2, G.t1, B, T, D); // t2 is free here: FP32 state replay scratch
         linear_bwd_bf16in_and_step(G.t1, G.h1_bf16, G.off_mem_ug[l], G.blk_mem_ug[l],
             G.t4, N, D, 2 * D, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
@@ -1590,6 +1774,7 @@ EXPORT float cosmic_gpu_eval_batch(const uint16_t* h_idx, const uint16_t* h_tgt)
 }
 
 EXPORT void cosmic_gpu_sample(const uint16_t* prompt, int prompt_len, uint16_t* out_buf, int max_new, float temp, uint64_t seed) {
+    if (prompt_len <= 0 || max_new <= 0) return; // empty prompt would read logits at position -1
     uint64_t saved = g_rng;
     // Mix small integer seeds with SplitMix64 multiplier so xorshift64 never draws 0.0 on step 0!
     g_rng = ((seed ? seed : 42ULL) ^ 0x9e3779b97f4a7c15ULL) * 0xbf58476d1ce4e5b9ULL;
@@ -1598,7 +1783,11 @@ EXPORT void cosmic_gpu_sample(const uint16_t* prompt, int prompt_len, uint16_t* 
     uint16_t* h_idx = (uint16_t*)calloc((size_t)B * T, sizeof(uint16_t));
     float* h_log = (float*)malloc((size_t)V * sizeof(float));
 
-    int cur_len = prompt_len < T ? prompt_len : T - 1;
+    // Keep the WHOLE prompt in out_buf (callers read generated tokens from out_buf[prompt_len..]);
+    // the loop below already feeds only the most recent T tokens to the model.
+    // (Previously a prompt longer than T-1 was cut to its FIRST T-1 tokens, dropping the newest
+    // context and writing generated tokens at the wrong offset.)
+    int cur_len = prompt_len > 0 ? prompt_len : 0;
     memcpy(out_buf, prompt, (size_t)cur_len * sizeof(uint16_t));
 
     for (int s = 0; s < max_new; s++) {
@@ -1672,7 +1861,11 @@ EXPORT int cosmic_gpu_save_ckpt(const char* path) {
     FILE* fp = fopen(path, "wb");
     if (!fp) return -1;
     CUDA_CHECK(cudaDeviceSynchronize());
-    uint32_t magic = G.use_int8_w ? 0x43534D37u : 0x43534D36u; // "CSM7" (INT8-SR) or "CSM6" (BF16)
+    // Magic encodes weight format AND knowledge.rs lookup mode:
+    //   "CSM6"/"CSM7" = BF16 / INT8-SR weights, legacy lookup (all checkpoints before the fix)
+    //   "CSK6"/"CSK7" = BF16 / INT8-SR weights, induction lookup
+    uint32_t magic = g_kn_legacy ? (G.use_int8_w ? 0x43534D37u : 0x43534D36u)
+                                 : (G.use_int8_w ? 0x43534B37u : 0x43534B36u);
     uint32_t hdr[12] = {
         magic,
         (uint32_t)G.V, (uint32_t)G.L, (uint32_t)G.D, (uint32_t)G.F, (uint32_t)G.KN_D,
@@ -1707,14 +1900,16 @@ EXPORT int cosmic_gpu_load_ckpt(const char* path) {
     if (!fp) return -1;
     uint32_t hdr[12];
     if (fread(hdr, sizeof(uint32_t), 12, fp) != 12) { fclose(fp); return -2; }
-    uint32_t expected_magic = G.use_int8_w ? 0x43534D37u : 0x43534D36u;
-    if (hdr[0] != expected_magic || (int)hdr[1] != G.V || (int)hdr[2] != G.L ||
+    uint32_t legacy_magic = G.use_int8_w ? 0x43534D37u : 0x43534D36u;
+    uint32_t fixed_magic  = G.use_int8_w ? 0x43534B37u : 0x43534B36u;
+    if ((hdr[0] != legacy_magic && hdr[0] != fixed_magic) || (int)hdr[1] != G.V || (int)hdr[2] != G.L ||
         (int)hdr[3] != G.D || (int)hdr[4] != G.F || (int)hdr[5] != G.KN_D ||
         (int)hdr[6] != G.E || (int)hdr[7] != G.TOP_K) {
         fclose(fp);
         return -3;
     }
     G.step = (int)hdr[8];
+    g_kn_legacy = (hdr[0] == legacy_magic) ? 1 : 0; // run the model with the lookup it was trained with
     int rc = 0;
     if (G.use_int8_w) {
         rc |= stream_f2d(fp, G.params_bf16, G.trunk_params * sizeof(__nv_bfloat16));
@@ -1761,7 +1956,7 @@ EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rm
     if (!fp) return -1;
 
     uint32_t hdr[12] = {
-        0x43434236u, // "CCB6" (Cosmic Codebook v6!)
+        g_kn_legacy ? 0x43434236u : 0x43434B36u, // "CCB6" = legacy knowledge.rs lookup, "CCK6" = induction lookup
         (uint32_t)bits, (uint32_t)G.V, (uint32_t)G.L, (uint32_t)G.D, (uint32_t)G.F,
         (uint32_t)G.KN_D, (uint32_t)G.E, (uint32_t)G.TOP_K,
         (uint32_t)(G.num_params & 0xFFFFFFFFULL), (uint32_t)(G.num_params >> 32), (uint32_t)VOPT_BLK
@@ -1885,12 +2080,13 @@ EXPORT int cosmic_gpu_load_codebook(const char* path) {
     if (!fp) return -1;
     uint32_t hdr[12];
     if (fread(hdr, sizeof(uint32_t), 12, fp) != 12) { fclose(fp); return -2; }
-    if (hdr[0] != 0x43434236u || (int)hdr[2] != G.V || (int)hdr[3] != G.L ||
+    if ((hdr[0] != 0x43434236u && hdr[0] != 0x43434B36u) || (int)hdr[2] != G.V || (int)hdr[3] != G.L ||
         (int)hdr[4] != G.D || (int)hdr[5] != G.F || (int)hdr[6] != G.KN_D ||
         (int)hdr[7] != G.E || (int)hdr[8] != G.TOP_K) {
         fclose(fp);
         return -3;
     }
+    g_kn_legacy = (hdr[0] == 0x43434236u) ? 1 : 0;
     int bits = (int)hdr[1];
     int K = (bits == 4) ? 16 : 4;
     const size_t CHUNK_BLKS = 65536;

@@ -105,6 +105,8 @@ fn run_gpu_mode(
     max_gen_tokens: usize,
     use_int8_w_flag: bool,
     use_pinned_opt_flag: bool,
+    kn_legacy_flag: bool,
+    kn_upgrade_flag: bool,
 ) {
     // Full 18-rung Cosmic Scaling Ladder: 1M -> 4B (all Tensor-Core-aligned multiples of 64!)
     let (l, d, f_base, kn_d, b, t, base_max_lr, base_min_lr) = match preset {
@@ -179,6 +181,8 @@ fn run_gpu_mode(
         n_params, n_params as f64 / 1e6, active_params as f64 / 1e6, opt_mb, opt_bpp, vram_mb, vram_mb / 1024.0
     );
 
+    unsafe { gpu_ffi::cosmic_gpu_set_kn_legacy(if kn_legacy_flag { 1 } else { 0 }); }
+
     let mut resumed_step = 0usize;
     if !resume_path.is_empty() {
         let cpath = CString::new(resume_path).expect("Invalid resume path");
@@ -186,7 +190,22 @@ fn run_gpu_mode(
         assert!(loaded_step >= 0, "Failed to resume checkpoint {} (code {})", resume_path, loaded_step);
         resumed_step = loaded_step as usize;
         println!("  [RESUMED] Loaded checkpoint {} @ step={}", resume_path, loaded_step);
+        // The checkpoint header says which knowledge.rs lookup it was trained with.
+        if kn_legacy_flag {
+            unsafe { gpu_ffi::cosmic_gpu_set_kn_legacy(1); }
+        } else if kn_upgrade_flag {
+            unsafe { gpu_ffi::cosmic_gpu_set_kn_legacy(0); }
+        }
     }
+    let kn_legacy_now = unsafe { gpu_ffi::cosmic_gpu_get_kn_legacy() } != 0;
+    println!(
+        "  knowledge.rs lookup: {}",
+        if kn_legacy_now {
+            "LEGACY (state at the previous occurrence; pre-fix checkpoints. Pass --kn-upgrade to switch)"
+        } else {
+            "INDUCTION (state right after the previous occurrence; fixed)"
+        }
+    );
 
     if infer_only {
         println!("\n=== Live Inference Mode [{} | {}] ===", preset.to_uppercase(), moe_tag);
@@ -247,6 +266,8 @@ fn run_gpu_mode(
         unsafe { gpu_ffi::cosmic_gpu_free(); }
         return;
     }
+
+    run_knowledge_selftest();
 
     println!("\n=== 1. Strict Causality QA (Rust -> CUDA FFI) ===");
     let mut past_diff = 0.0f32;
@@ -409,7 +430,7 @@ fn run_gpu_mode(
         assert!(rc == 0, "Failed to save checkpoint {} (code {})", save_tmp, rc);
         fs::rename(&save_tmp, save_path).expect("Failed atomic rename for final ckpt");
         let sz_mb = fs::metadata(save_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
-        println!("  [SAVED] Native CSM6 checkpoint {} ({:.1} MB, weights + Cosmic Optimizer v4 state!)", save_path, sz_mb);
+        println!("  [SAVED] Native .ccosmic checkpoint {} ({:.1} MB, weights + Cosmic Optimizer v4 state)", save_path, sz_mb);
     }
 
     if !export_cb_path.is_empty() {
@@ -481,6 +502,135 @@ fn run_gpu_mode(
     unsafe { gpu_ffi::cosmic_gpu_free(); }
 }
 
+/// Known-answer test of the knowledge.rs CUDA kernels (both lookup modes). Panics on failure.
+#[cfg(feature = "gpu")]
+fn run_knowledge_selftest() {
+    println!("\n=== 0. knowledge.rs Kernel Self-Test (CUDA vs CPU reference) ===");
+    for (legacy, name) in [(0, "INDUCTION (fixed)"), (1, "LEGACY (pre-fix)")] {
+        let (mut fe, mut be, mut hits) = (0.0f32, 0.0f32, 0i32);
+        let fails = unsafe { gpu_ffi::cosmic_gpu_knowledge_selftest(legacy, &mut fe, &mut be, &mut hits) };
+        println!(
+            "  [{}] {:<18} | recalls={} | max fwd err={:.2e} | max bwd err={:.2e} | failed checks={}",
+            if fails == 0 { "PASS" } else { "FAIL" }, name, hits, fe, be, fails
+        );
+        assert!(fails == 0, "knowledge.rs kernel self-test FAILED ({})", name);
+    }
+    let _ = std::io::stdout().flush();
+}
+
+/// Needle-in-a-haystack recall probe run through the REAL Rust + CUDA engine (same task layout
+/// as receipt2_needle_recall.py): 16 key -> value pairs buried in the first ~460 tokens of a
+/// 4,096-token sequence of noise, then queried at the very end (3,500+ tokens later).
+/// Only the 16 value predictions per sequence are trained and scored.
+#[cfg(feature = "gpu")]
+fn run_needle_mode(budget_sec: f64, kn_legacy: bool) {
+    const V: usize = 160;
+    const KEY_START: usize = 8;
+    const KEY_END: usize = 72;
+    const VAL_START: usize = 72;
+    const VAL_END: usize = 136;
+    const NOISE_START: usize = 136;
+    const NOISE_END: usize = 160;
+    const QUERY_TOK: u16 = 2;
+    const NEEDLES: usize = 16;
+    let (b, t, l, d, f, kn_d) = (4usize, 4096usize, 3usize, 192usize, 512usize, 96usize);
+    let n = b * t;
+
+    let fill = |rng: &mut Rng, idx: &mut [u16], tgt: &mut [u16]| {
+        for bi in 0..b {
+            let xi = &mut idx[bi * t..(bi + 1) * t];
+            let yi = &mut tgt[bi * t..(bi + 1) * t];
+            for p in 0..t {
+                xi[p] = (NOISE_START + rng.usize_range(NOISE_END - NOISE_START)) as u16;
+                yi[p] = 0xFFFF;
+            }
+            let mut keys: Vec<usize> = (KEY_START..KEY_END).collect();
+            for i in (1..keys.len()).rev() { let j = rng.usize_range(i + 1); keys.swap(i, j); }
+            let keys = &keys[..NEEDLES];
+            let vals: Vec<usize> = (0..NEEDLES).map(|_| VAL_START + rng.usize_range(VAL_END - VAL_START)).collect();
+            let mut slots: Vec<usize> = (0..220).collect();
+            for i in (1..slots.len()).rev() { let j = rng.usize_range(i + 1); slots.swap(i, j); }
+            let mut pos: Vec<usize> = slots[..NEEDLES].to_vec();
+            pos.sort_unstable();
+            for i in 0..NEEDLES {
+                let p = pos[i] * 2 + 10;
+                xi[p] = keys[i] as u16;
+                xi[p + 1] = vals[i] as u16;
+            }
+            let mut order: Vec<usize> = (0..NEEDLES).collect();
+            for i in (1..order.len()).rev() { let j = rng.usize_range(i + 1); order.swap(i, j); }
+            let q_start = t - NEEDLES * 3;
+            for (jq, &k) in order.iter().enumerate() {
+                let qp = q_start + jq * 3;
+                xi[qp] = QUERY_TOK;
+                xi[qp + 1] = keys[k] as u16;
+                xi[qp + 2] = vals[k] as u16;
+                yi[qp + 1] = vals[k] as u16; // must predict the value right after seeing the key
+            }
+        }
+    };
+
+    let mode = if kn_legacy { "LEGACY (pre-fix)" } else { "INDUCTION (fixed)" };
+    println!("=============================================================================");
+    println!("COSMIC NEEDLE RECALL PROBE (real Rust + CUDA engine) | knowledge.rs lookup: {}", mode);
+    println!("  {} needles/seq buried 3,500+ tokens back | T={} | B={} | L={} D={} F={} KN_D={} | budget={:.0}s", NEEDLES, t, b, l, d, f, kn_d, budget_sec);
+    println!("=============================================================================");
+    let (mut vram, mut opt_mb, mut active) = (0.0f64, 0.0f64, 0u64);
+    let params = unsafe {
+        gpu_ffi::cosmic_gpu_init(V as i32, b as i32, t as i32, l as i32, d as i32, f as i32, kn_d as i32,
+            1, 1, 0, 0, &mut vram, &mut opt_mb, &mut active)
+    };
+    unsafe { gpu_ffi::cosmic_gpu_set_kn_legacy(if kn_legacy { 1 } else { 0 }); }
+    println!("  Params: {} ({:.2}M) | VRAM {:.0} MB", params, params as f64 / 1e6, vram);
+    run_knowledge_selftest();
+    let (mut pd, mut fd) = (0.0f32, 0.0f32);
+    unsafe { gpu_ffi::cosmic_gpu_causality_qa(&mut pd, &mut fd); }
+    let qa_ok = pd == 0.0 && fd > 1e-4;
+    println!("  [{}] causality: past_diff={:.2e}, future_diff={:.4}", if qa_ok { "QA PASS" } else { "QA FAIL" }, pd, fd);
+    assert!(qa_ok, "Strict causality QA FAILED!");
+
+    let mut idx = vec![0u16; n];
+    let mut tgt = vec![0u16; n];
+    let recall = |batches: usize, seed: u64, idx: &mut [u16], tgt: &mut [u16]| -> (i32, i32) {
+        let mut r = Rng::new(seed);
+        let (mut c, mut tot) = (0i32, 0i32);
+        for _ in 0..batches {
+            fill(&mut r, idx, tgt);
+            let (mut cc, mut tt) = (0i32, 0i32);
+            unsafe { gpu_ffi::cosmic_gpu_eval_accuracy(idx.as_ptr(), tgt.as_ptr(), &mut cc, &mut tt); }
+            c += cc;
+            tot += tt;
+        }
+        (c, tot)
+    };
+
+    let mut rng = Rng::new(7);
+    let t0 = Instant::now();
+    let mut step = 0usize;
+    let mut next_log = 15.0f64;
+    while t0.elapsed().as_secs_f64() < budget_sec {
+        let lr = wsd_lr((t0.elapsed().as_secs_f64() / budget_sec) as f32, 2.0e-3, 1.0e-4);
+        fill(&mut rng, &mut idx, &mut tgt);
+        let (mut rc, mut wc) = (0i32, 0i32);
+        let loss = unsafe { gpu_ffi::cosmic_gpu_train_micro_step(idx.as_ptr(), tgt.as_ptr(), lr, 0.01, 0, 1, &mut rc, &mut wc) };
+        step += 1;
+        let el = t0.elapsed().as_secs_f64();
+        if el >= next_log {
+            let (c, tot) = recall(2, 4242, &mut idx, &mut tgt);
+            println!("  t={:5.1}s | step={:4} | lr={:.2e} | needle loss={:.3} bits | held-out recall {}/{} = {:.1}%",
+                el, step, lr, loss, c, tot, 100.0 * c as f64 / tot.max(1) as f64);
+            let _ = std::io::stdout().flush();
+            next_log += 15.0;
+        }
+    }
+    let (c, tot) = recall(16, 1_000_003, &mut idx, &mut tgt);
+    println!(
+        "\n>>> NEEDLE RESULT [{}]: {} / {} unseen recalls = {:.2}% (chance = 1/64 = 1.56%) after {} steps",
+        mode, c, tot, 100.0 * c as f64 / tot.max(1) as f64, step
+    );
+    unsafe { gpu_ffi::cosmic_gpu_free(); }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let gpu_flag = args.iter().any(|a| a == "--gpu");
@@ -489,6 +639,9 @@ fn main() {
     let int8_w_flag = args.iter().any(|a| a == "--int8-weights");
     let pinned_opt_flag = args.iter().any(|a| a == "--pinned-opt");
     let sft_flag = args.iter().any(|a| a == "--sft" || a == "--aligned");
+    let kn_legacy_flag = args.iter().any(|a| a == "--kn-legacy");
+    let kn_upgrade_flag = args.iter().any(|a| a == "--kn-upgrade");
+    let needle_flag = args.iter().any(|a| a == "--needle");
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -507,7 +660,8 @@ fn main() {
     let mut pos: Vec<&str> = Vec::new();
     let mut i = 1usize;
     while i < args.len() {
-        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" || args[i] == "--aligned" {
+        if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" || args[i] == "--aligned"
+            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();
@@ -564,6 +718,17 @@ fn main() {
         }
     }
 
+    if needle_flag {
+        #[cfg(feature = "gpu")]
+        {
+            let budget: f64 = pos.first().and_then(|s| s.parse().ok()).unwrap_or(60.0);
+            run_needle_mode(budget, kn_legacy_flag);
+            return;
+        }
+        #[cfg(not(feature = "gpu"))]
+        panic!("--needle requires --features gpu");
+    }
+
     let train_path = pos.first().copied().unwrap_or("../AGENTS.md");
     let val_path = pos.get(1).copied().unwrap_or("");
     let budget_sec: f64 = pos.get(2).and_then(|s| s.parse().ok()).unwrap_or(180.0);
@@ -618,7 +783,7 @@ fn main() {
                 budget_sec, &preset, &save_path, &resume_path,
                 accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
                 offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,
-                int8_w_flag, pinned_opt_flag,
+                int8_w_flag, pinned_opt_flag, kn_legacy_flag, kn_upgrade_flag,
             );
             return;
         }
@@ -647,7 +812,7 @@ fn main() {
             budget_sec, &preset, &save_path, &resume_path,
             accum_steps, num_experts, top_k, &export_cb_path, cb_bits, lr_override, infer_flag,
             offset_min * 60.0, &save_at_mins, &save_prefix, &custom_prompt, max_gen_tokens,
-            int8_w_flag, pinned_opt_flag,
+            int8_w_flag, pinned_opt_flag, kn_legacy_flag, kn_upgrade_flag,
         );
         return;
     }

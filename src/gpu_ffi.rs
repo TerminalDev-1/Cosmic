@@ -49,4 +49,21 @@ extern "C" {
         out_mb: *mut f64,
     ) -> i32;
     pub fn cosmic_gpu_load_codebook(path: *const std::os::raw::c_char) -> i32;
+    /// knowledge.rs lookup mode: 0 = induction (fixed), 1 = legacy (pre-fix checkpoints).
+    pub fn cosmic_gpu_set_kn_legacy(legacy: i32);
+    pub fn cosmic_gpu_get_kn_legacy() -> i32;
+    /// Known-answer test of the knowledge.rs CUDA kernels; returns the number of failed checks.
+    pub fn cosmic_gpu_knowledge_selftest(
+        legacy: i32,
+        out_fwd_err: *mut f32,
+        out_bwd_err: *mut f32,
+        out_hits: *mut i32,
+    ) -> i32;
+    /// Greedy argmax exact-match accuracy over unmasked targets of one batch.
+    pub fn cosmic_gpu_eval_accuracy(
+        h_idx: *const u16,
+        h_tgt: *const u16,
+        out_correct: *mut i32,
+        out_total: *mut i32,
+    );
 }

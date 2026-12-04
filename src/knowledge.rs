@@ -15,7 +15,7 @@ pub struct SurgicalRecord {
     pub token_id: u16,
     pub last_step: usize,
     pub occurrences: u32,
-    pub prev_token_id: u16,      // Immediate predecessor (what triggered it)
+    pub next_token_id: u16,      // Token that followed `token_id` at its most recent occurrence
     pub role_vec: Vec<f32>,      // Compact learned role/purpose fingerprint of this token
 }
 
@@ -36,7 +36,7 @@ impl KnowledgeArchive {
                 token_id: id as u16,
                 last_step: 0,
                 occurrences: 0,
-                prev_token_id: 0,
+                next_token_id: 0,
                 role_vec: vec![0.0; role_dim],
             })
             .collect();
@@ -53,7 +53,7 @@ impl KnowledgeArchive {
             r.exists = false;
             r.last_step = 0;
             r.occurrences = 0;
-            r.prev_token_id = 0;
+            r.next_token_id = 0;
             r.role_vec.fill(0.0);
         }
         self.total_archived = 0;
@@ -61,15 +61,17 @@ impl KnowledgeArchive {
         self.acks_received = 0;
     }
 
-    /// Archive a generated token directly into `records[token_id]` (O(1), zero allocation).
-    pub fn store(&mut self, token_id: u16, step: usize, prev_token_id: u16, role_vec: &[f32]) {
+    /// Record that `next_token_id` (with learned role `role_vec`) followed `token_id` at `step`.
+    /// Direct-indexed by the key token, O(1), zero allocation. A later query for `token_id`
+    /// then recalls what came right after it last time (induction-style recall).
+    pub fn store(&mut self, token_id: u16, step: usize, next_token_id: u16, role_vec: &[f32]) {
         let idx = token_id as usize;
         if idx >= self.records.len() { return; }
         let rec = &mut self.records[idx];
         rec.exists = true;
         rec.last_step = step;
         rec.occurrences += 1;
-        rec.prev_token_id = prev_token_id;
+        rec.next_token_id = next_token_id;
         rec.role_vec.copy_from_slice(role_vec);
         self.total_archived += 1;
     }
