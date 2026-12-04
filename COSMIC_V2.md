@@ -286,8 +286,62 @@ momentum (5.5 MB, ~0.4 ms over PCIe) takes several times longer than that expert
 PCIe-bound; hiding the rest would mean prefetching momentum during the forward pass into extra VRAM, which the
 VRAM rule rules out. The remaining lever is fewer bytes (smaller momentum).
 
-Updated order: **0b** forward GEMMs on Tensor Cores (done) -> **1** packing (done) -> **2** overlap (done)
-the optimizer traffic -> **3** MoE host syncs -> **4** Space Quantization.
+### Step 2b result: 4-bit momentum (2026-12-04, `--opt4`, opt-in, `run_opt4_ab.bat`)
+
+Fewer bytes over PCIe, as step 2 concluded. Cosmic Optimizer v4 momentum is stored at 4 bits instead of INT8: a sign
+bit plus a 3-bit level `k`, value `= ±(k/7)² × block scale` (the existing FP16 per-64 max), so small values get
+finer steps than large ones. Encoding uses stochastic rounding between the two neighbouring levels, so the stored
+momentum is unbiased on average. Two values share a byte (packed between neighbouring threads with a warp shuffle).
+Host momentum goes from `1.06` to `0.56` bytes per parameter. **VRAM unchanged** (the staging buffer only shrinks).
+Checkpoints keep the INT8 momentum layout (save expands, load re-encodes), so `--opt4` and INT8 runs resume from
+each other's checkpoints.
+
+**QA:** new start-up self-test `4-BIT MOMENTUM`: 16,384 values × 4,096 seeds, z-score of the mean error per value
+max `3.89`, RMS `1.011` (unbiased: under 6, about 1), plus level and checkpoint round trips. A 50M `--opt4`
+checkpoint resumed as INT8 and as `--opt4` evaluates to the same `2.9037`. Causality QA passes.
+
+| A/B, `--pack`, overlap on, same seed | INT8 momentum | 4-bit momentum |
+| :--- | :---: | :---: |
+| 50M, pinned-RAM optimizer, from scratch, 300 s: real tok/s | `38,329` | `38,600` (flat: 50M is barely PCIe-bound) |
+| 50M: final val BPC (256 fixed examples) | **`0.1608`** | `0.1657` (+3%) |
+| 4B, resumed from `200m`, `cosmic_omni_v6`, 600 s: real tok/s | `1,420` | **`1,693` (+19%)** |
+| 4B: final val BPC (256 fixed examples; `0.2644` at start) | `0.4034` | `0.2811` |
+| Pinned RAM for optimizer state (50M / 4B) | `59 MB` / `4,188 MB` | `31 MB` / **`2,217 MB`** |
+| VRAM (50M / 4B) | `2.46 GB` / `5.78 GB` | `2.46 GB` / `5.78 GB` |
+
+Honest notes: one run per arm. The 4B resume used the default 4B peak LR (`1.73e-4`, the `200m` stage ran at
+`2e-5`), which knocked both arms' loss up before it recovered; the 4-bit arm recovered further, but that is one
+run in an unusual regime, not evidence that 4-bit trains better. Read quality as: a small cost on the 50M, no
+visible cost on the 4B. Test runs only; no v0.7 checkpoint was kept.
+
+**Re-profile of the 4B with `--opt4` (`bench/profile/v2_4b_opt4.json`):** PCIe traffic `3.16 -> 2.22 GB` each way
+per micro-step; the micro-step under the profiler is `1,197 ms` (was `1,224 ms`; the profiler adds per-call
+overhead, the un-profiled runs above show the real +19%). GPU idle `8.5%`: the blocking MoE count round trips
+(step 3) are now a larger share.
+
+### Step 3 result: MoE host syncs (2026-12-04, default on, `--no-moe-async` for the old path, `run_moe_async_ab.bat`)
+
+Each MoE layer used to stop the CPU several times per pass: copy the per-expert token counts to the host (blocking),
+add them up, copy the offsets back (blocking), and in the backward pass copy counts and offsets to the host again.
+Now a one-thread kernel computes the offsets on the GPU, the counts go to a pinned host buffer asynchronously
+(the host waits on an event only after the dispatch build and residual copy are queued), and the backward pass
+reuses the counts from its own recompute. The counts must still reach the host once per layer per pass, because
+they size each expert's GEMMs. VRAM unchanged (128 bytes of pinned RAM).
+
+| Measurement | Old | Async |
+| :--- | :---: | :---: |
+| `200m` eval on the fixed drill set (74 examples) | `0.3430` | `0.3430` (identical) |
+| 4B from scratch, `--pack`, 150 s: real tok/s | `1,646` | `1,630` (no change; within noise) |
+| Blocking `cudaMemcpy` calls per micro-step (profile) | `266` | **`7`** |
+| GPU idle (profile, `bench/profile/v2_4b_moe_async.json`) | `6.8%` | `6.5%` |
+
+Honest result: the syncs are gone, but they were not what kept the GPU idle. The host queues work far ahead of
+a 4B micro-step (~1.2 s), so a blocking count copy only stalls the CPU briefly while the GPU still has queued work.
+The remaining `6.5%` idle is elsewhere (the end-of-micro-step optimizer drain, `38 ms`, is the largest single wait).
+Kept on by default because it is exact, simpler for later grouped-GEMM work, and removes 259 host stalls per
+micro-step at no cost.
+
+Updated order: **0b**, **1**, **2**, **2b**, **3** done -> **4** Space Quantization.
 
 ## Open questions
 

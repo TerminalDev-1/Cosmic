@@ -1,0 +1,213 @@
+{
+ "trace": "prof\\v2_4b_opt4.sqlite",
+ "window_ms": 162842.3,
+ "micro_steps": 136,
+ "ms_per_micro_step": 1197.4,
+ "gpu_busy_pct": 91.5,
+ "gpu_idle_pct": 8.5,
+ "breakdown": [
+  {
+   "what": "matmuls (cuBLAS GEMM)",
+   "ms_per_micro": 277.17,
+   "pct_of_window": 23.1,
+   "calls_per_micro": 4454.5
+  },
+  {
+   "what": "optimizer (Cosmic Optimizer v4)",
+   "ms_per_micro": 209.37,
+   "pct_of_window": 17.5,
+   "calls_per_micro": 1585.0
+  },
+  {
+   "what": "INT8 expert dequant",
+   "ms_per_micro": 175.12,
+   "pct_of_window": 14.6,
+   "calls_per_micro": 3244.0
+  },
+  {
+   "what": "casts / adds / other elementwise",
+   "ms_per_micro": 109.07,
+   "pct_of_window": 9.1,
+   "calls_per_micro": 1388.0
+  },
+  {
+   "what": "memory recurrence (Scoped Attention + grid + WIPE)",
+   "ms_per_micro": 43.81,
+   "pct_of_window": 3.7,
+   "calls_per_micro": 67.6
+  },
+  {
+   "what": "MoE routing / gather / scatter",
+   "ms_per_micro": 24.03,
+   "pct_of_window": 2.0,
+   "calls_per_micro": 3359.3
+  },
+  {
+   "what": "knowledge.rs",
+   "ms_per_micro": 22.38,
+   "pct_of_window": 1.9,
+   "calls_per_micro": 67.6
+  },
+  {
+   "what": "RMSNorm",
+   "ms_per_micro": 17.81,
+   "pct_of_window": 1.5,
+   "calls_per_micro": 178.7
+  },
+  {
+   "what": "SwiGLU",
+   "ms_per_micro": 14.04,
+   "pct_of_window": 1.2,
+   "calls_per_micro": 1622.0
+  },
+  {
+   "what": "embedding",
+   "ms_per_micro": 0.84,
+   "pct_of_window": 0.1,
+   "calls_per_micro": 3.4
+  },
+  {
+   "what": "loss (fused CE)",
+   "ms_per_micro": 0.48,
+   "pct_of_window": 0.0,
+   "calls_per_micro": 1.4
+  },
+  {
+   "what": "copy host->device",
+   "ms_per_micro": 184.98,
+   "pct_of_window": 15.4,
+   "calls_per_micro": 4806.4
+  },
+  {
+   "what": "copy device->host",
+   "ms_per_micro": 182.83,
+   "pct_of_window": 15.3,
+   "calls_per_micro": 4846.0
+  },
+  {
+   "what": "copy device->device",
+   "ms_per_micro": 3.67,
+   "pct_of_window": 0.3,
+   "calls_per_micro": 102.9
+  }
+ ],
+ "copies": [
+  {
+   "direction": "device->host",
+   "mb_per_micro": 2216.3,
+   "gb_per_s": 12.71,
+   "calls_per_micro": 4846.0
+  },
+  {
+   "direction": "host->device",
+   "mb_per_micro": 2215.9,
+   "gb_per_s": 12.56,
+   "calls_per_micro": 4806.4
+  },
+  {
+   "direction": "device->device",
+   "mb_per_micro": 1230.0,
+   "gb_per_s": 351.04,
+   "calls_per_micro": 102.9
+  }
+ ],
+ "host_blocking_calls": [
+  {
+   "api": "cudaMemcpy_v3020",
+   "per_micro": 245.4,
+   "ms_per_micro": 868.73
+  },
+  {
+   "api": "cudaStreamSynchronize_v3020",
+   "per_micro": 1.0,
+   "ms_per_micro": 31.63
+  },
+  {
+   "api": "cudaMemset_v3020",
+   "per_micro": 160.7,
+   "ms_per_micro": 1.64
+  },
+  {
+   "api": "cudaDeviceSynchronize_v3020",
+   "per_micro": 0.1,
+   "ms_per_micro": 0.01
+  }
+ ],
+ "top_kernels": [
+  {
+   "name": "cosmic_optimizer_v4_i8w_block64_kernel",
+   "ms_per_micro": 201.36,
+   "calls_per_micro": 1438.9
+  },
+  {
+   "name": "dequant_block64_i8_to_bf16_kernel",
+   "ms_per_micro": 175.12,
+   "calls_per_micro": 3244.0
+  },
+  {
+   "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_tn",
+   "ms_per_micro": 92.85,
+   "calls_per_micro": 971.8
+  },
+  {
+   "name": "linear_fwd_bf16_row_invariant_kernel",
+   "ms_per_micro": 87.59,
+   "calls_per_micro": 15.6
+  },
+  {
+   "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_nt",
+   "ms_per_micro": 50.96,
+   "calls_per_micro": 791.1
+  },
+  {
+   "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_nn",
+   "ms_per_micro": 47.78,
+   "calls_per_micro": 477.1
+  },
+  {
+   "name": "ampere_s16816gemm_bf16_128x64_ldg8_stages_32x6_tn",
+   "ms_per_micro": 25.17,
+   "calls_per_micro": 589.4
+  },
+  {
+   "name": "cosmic_memory_fwd_fused_kernel",
+   "ms_per_micro": 22.22,
+   "calls_per_micro": 47.6
+  },
+  {
+   "name": "cosmic_memory_bwd_fused_kernel",
+   "ms_per_micro": 21.58,
+   "calls_per_micro": 20.0
+  },
+  {
+   "name": "knowledge_surgical_fwd_bf16_kernel",
+   "ms_per_micro": 14.34,
+   "calls_per_micro": 47.6
+  },
+  {
+   "name": "ampere_s16816gemm_bf16_128x128_ldg8_stages_64x3_tn",
+   "ms_per_micro": 12.53,
+   "calls_per_micro": 314.3
+  },
+  {
+   "name": "ampere_s1688gemm_bf16_256x64_ldg8_nt",
+   "ms_per_micro": 9.09,
+   "calls_per_micro": 158.1
+  },
+  {
+   "name": "fp32_to_bf16_kernel",
+   "ms_per_micro": 8.63,
+   "calls_per_micro": 1081.3
+  },
+  {
+   "name": "add_inplace_kernel",
+   "ms_per_micro": 8.5,
+   "calls_per_micro": 95.3
+  },
+  {
+   "name": "knowledge_surgical_bwd_kernel",
+   "ms_per_micro": 8.04,
+   "calls_per_micro": 20.0
+  }
+ ]
+}

@@ -653,6 +653,15 @@ fn run_knowledge_selftest() {
         assert!(fails == 0, "sequence packing self-test FAILED");
     }
     {
+        let (mut mz, mut rz) = (0.0f32, 0.0f32);
+        let fails = unsafe { gpu_ffi::cosmic_gpu_m4_selftest(&mut mz, &mut rz) };
+        println!(
+            "  [{}] 4-BIT MOMENTUM     | unbiased rounding (16,384 values x 4,096 seeds): max |z| = {:.2}, RMS z = {:.3} (unbiased: < 6, ~1) | level + checkpoint round trips | failed checks={}",
+            if fails == 0 { "PASS" } else { "FAIL" }, mz, rz, fails
+        );
+        assert!(fails == 0, "4-bit momentum codec self-test FAILED");
+    }
+    {
         let (mut diff, mut chunks) = (0i64, 0i32);
         let fails = unsafe { gpu_ffi::cosmic_gpu_opt_overlap_selftest(&mut diff, &mut chunks) };
         if chunks > 0 {
@@ -805,6 +814,12 @@ fn main() {
     PACK.store(args.iter().any(|a| a == "--pack"), std::sync::atomic::Ordering::Relaxed);
     #[cfg(feature = "gpu")]
     if args.iter().any(|a| a == "--no-opt-overlap") { unsafe { gpu_ffi::cosmic_gpu_set_opt_overlap(0); } }
+    if args.iter().any(|a| a == "--no-moe-async") { unsafe { gpu_ffi::cosmic_gpu_set_moe_async(0); } }
+    #[cfg(feature = "gpu")]
+    if args.iter().any(|a| a == "--opt4") {
+        unsafe { gpu_ffi::cosmic_gpu_set_m4(1); }
+        println!("[OPT4] Cosmic Optimizer v4 momentum stored at 4 bits (sign + (k/7)^2 levels, stochastic rounding)");
+    }
     let mut preset = "10m".to_string();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -824,7 +839,7 @@ fn main() {
     let mut i = 1usize;
     while i < args.len() {
         if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" || args[i] == "--aligned"
-            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" || args[i] == "--pack" || args[i] == "--no-opt-overlap" {
+            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" || args[i] == "--pack" || args[i] == "--no-opt-overlap" || args[i] == "--opt4" || args[i] == "--no-moe-async" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();

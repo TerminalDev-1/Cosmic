@@ -67,6 +67,11 @@ extern "C" {
     pub fn cosmic_gpu_set_opt_overlap(on: i32);
     /// Serial vs overlapped optimizer update on real tensors; returns failed checks (pinned-RAM optimizer only).
     pub fn cosmic_gpu_opt_overlap_selftest(out_bytes_diff: *mut i64, out_chunks: *mut i32) -> i32;
+    /// 4-bit momentum (--opt4). Call before cosmic_gpu_init.
+    pub fn cosmic_gpu_set_m4(on: i32);
+    pub fn cosmic_gpu_set_moe_async(on: i32);
+    /// 4-bit momentum codec test (unbiasedness, level round trip, checkpoint conversion); returns failed checks.
+    pub fn cosmic_gpu_m4_selftest(out_max_z: *mut f32, out_rms_z: *mut f32) -> i32;
     /// Sequence packing: per-token position inside its own example (B*T values, 0 = example start), or null = off.
     pub fn cosmic_gpu_set_packing(h_lpos: *const u16);
     /// Packed row vs one-example-per-row equality test of every state kernel; returns failed checks.

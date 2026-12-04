@@ -806,6 +806,14 @@ __global__ void moe_topk_route_kernel(
     }
 }
 
+// Exclusive prefix sum of the per-expert counts on the GPU (E <= 32: one thread), and reset the dispatch cursors.
+// Replaces the host round trip (counts -> host, offsets -> device) that used to sit between routing and dispatch.
+__global__ void moe_offsets_scan_kernel(const int* __restrict__ counts, int* __restrict__ offsets, int* __restrict__ cursors, int E) {
+    if (threadIdx.x != 0 || blockIdx.x != 0) return;
+    int off = 0;
+    for (int e = 0; e < E; e++) { offsets[e] = off; off += counts[e]; cursors[e] = 0; }
+}
+
 // Build flat per-expert token list [exp_offset[e] .. exp_offset[e]+count[e]]
 __global__ void moe_build_dispatch_kernel(
     const int* __restrict__ top_idx, const float* __restrict__ top_w,
@@ -982,6 +990,41 @@ __global__ void fused_ce_loss_bwd_kernel(
 }
 
 // ---------------------------------------------------------------------------
+// 5c. 4-BIT MOMENTUM CODEC (--opt4): sign + 3-bit level k, value = +-(k/7)^2 * block scale (levels denser near
+//     zero, where most momentum sits). Two values per byte: element 2i in the low nibble, 2i+1 in the high one.
+//     Quantization is stochastic between the two neighbouring levels, so E[decode(encode(x))] = x, as for INT8.
+// ---------------------------------------------------------------------------
+__device__ __forceinline__ float m4_level(int k) { return (float)(k * k) * (1.0f / 49.0f); }
+
+// x = m / block scale, in [-1, 1]. Returns the nibble.
+__device__ __forceinline__ unsigned m4_encode_sr(float x, uint32_t seed) {
+    unsigned sg = x < 0.0f ? 8u : 0u;
+    float a = fminf(fabsf(x), 1.0f);
+    int k0 = (int)floorf(sqrtf(a) * 7.0f);
+    if (k0 >= 7) return sg | 7u;
+    float lo = m4_level(k0), hi = m4_level(k0 + 1);
+    int k = k0 + (hash_u01(seed) < (a - lo) / (hi - lo) ? 1 : 0);
+    return k == 0 ? 0u : (sg | (unsigned)k);
+}
+__device__ __forceinline__ float m4_decode(unsigned nib) {
+    float v = m4_level((int)(nib & 7u));
+    return (nib & 8u) ? -v : v;
+}
+// Momentum load / store for both formats. m_store must be called by ALL 64 threads of the block (it pairs
+// neighbouring threads with a warp shuffle to build each byte); invalid tail elements store 0.
+__device__ __forceinline__ float m_load(const int8_t* m, size_t idx, int m4, float scale) {
+    if (!m4) return (float)m[idx] * (scale / 127.0f);
+    unsigned byte = (unsigned)(uint8_t)m[idx >> 1];
+    return m4_decode((idx & 1) ? (byte >> 4) : (byte & 15u)) * scale;
+}
+__device__ __forceinline__ void m_store(int8_t* m, size_t idx, int valid, float x, uint32_t seed, int m4) {
+    if (!m4) { if (valid) m[idx] = quant_i8_sr(x * 127.0f, seed); return; }
+    unsigned nib = valid ? m4_encode_sr(x, seed) : 0u;
+    unsigned hi = __shfl_down_sync(0xffffffffu, nib, 1);
+    if (((threadIdx.x & 1) == 0) && valid) m[idx >> 1] = (int8_t)(uint8_t)(nib | (hi << 4));
+}
+
+// ---------------------------------------------------------------------------
 // 6. COSMIC OPTIMIZER v4: Block-64 INT8 Momentum + FP16 Block RMS + BF16 SR
 //    + ZERO-VRAM Gradient Accumulation (0.00 B/param extra memory!)
 //    - is_first_micro: decays old m by beta1 before adding g / accum_steps
@@ -997,7 +1040,7 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     float lr, float beta1, float beta2,
     float bc1_inv, float bc2_sqrt_inv,
     float weight_decay, uint32_t step_seed,
-    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off
+    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off, int m4
 ) {
     // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
     // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
@@ -1042,7 +1085,7 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
 
     // 2. Dequantize INT8 momentum, accumulate micro-batch gradient directly into m!
     float old_mscale = __half2float(m_scale[blk_id]) * (1.0f / 1024.0f);
-    float m = valid ? ((float)m_i8[idx] * (old_mscale / 127.0f)) : 0.0f;
+    float m = valid ? m_load(m_i8, idx, m4, old_mscale) : 0.0f;
     if (is_first_micro) {
         m = beta1 * m + (1.0f - beta1) * inv_accum * g;
     } else {
@@ -1061,9 +1104,8 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     __syncthreads();
 
     // 3. Re-quantize INT8 momentum (unbiased SR); apply BF16-SR weight update ONLY on last micro-batch!
+    m_store(m_i8, idx, valid, m / s_new_mscale, (step_seed * 0x9E3779B1u) ^ (uint32_t)(idx + rng_off) ^ 0x5bd1e995u, m4);
     if (valid) {
-        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)(idx + rng_off) ^ 0x5bd1e995u);
-
         if (is_last_micro) {
             float w = __bfloat162float(w_bf16[idx]);
             float m_hat = m * bc1_inv;
@@ -1085,7 +1127,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     float lr, float beta1, float beta2,
     float bc1_inv, float bc2_sqrt_inv,
     float weight_decay, uint32_t step_seed,
-    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off
+    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off, int m4
 ) {
     // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
     // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
@@ -1129,7 +1171,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     g *= s_gclip;
 
     float old_mscale = __half2float(m_scale[blk_id]) * (1.0f / 1024.0f);
-    float m = valid ? ((float)m_i8[idx] * (old_mscale / 127.0f)) : 0.0f;
+    float m = valid ? m_load(m_i8, idx, m4, old_mscale) : 0.0f;
     if (is_first_micro) {
         m = beta1 * m + (1.0f - beta1) * inv_accum * g;
     } else {
@@ -1146,9 +1188,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     }
     __syncthreads();
 
-    if (valid) {
-        m_i8[idx] = quant_i8_sr((m / s_new_mscale) * 127.0f, (step_seed * 0x9E3779B1u) ^ (uint32_t)(idx + rng_off) ^ 0x5bd1e995u);
-    }
+    m_store(m_i8, idx, valid, m / s_new_mscale, (step_seed * 0x9E3779B1u) ^ (uint32_t)(idx + rng_off) ^ 0x5bd1e995u, m4);
 
     if (is_last_micro) {
         float old_wscale = __half2float(w_scale[blk_id]);
@@ -1215,6 +1255,8 @@ typedef struct {
     cudaStream_t s_h2d, s_d2h;
     cudaEvent_t ev_in[2], ev_done[2], ev_free[2];
     int opt_slot;
+    // MoE routing: per-expert counts of the last routed layer, copied once into pinned RAM (sizes the expert GEMMs)
+    int *h_moe_counts; int h_moe_offsets[MAX_EXPERTS]; cudaEvent_t ev_moe;
     int8_t *opt_m_i8_dev;          // GPU staging buffer (when use_pinned_opt=1), max_w_blks * 64 bytes
     __half *opt_m_scale_dev;
     __half *opt_v_rms_dev;
@@ -1288,6 +1330,22 @@ static inline const __nv_bfloat16* get_w_bf16(size_t w_off, size_t blk_off, size
 }
 
 // Run Cosmic Optimizer v4 on a single tensor (Hybrid BF16-Trunk + INT8-SR Experts + GPU/Pinned-RAM opt!)
+static int g_m4 = 0; // --opt4: 4-bit momentum (set before cosmic_gpu_init)
+static int g_moe_async = 1; // --no-moe-async: old blocking count / offset round trips around MoE routing
+#define MB(e) (g_m4 ? (size_t)(e) / 2 : (size_t)(e)) // momentum bytes for e elements
+static int8_t m4_nib_to_i8(unsigned nib) {
+    float v = (float)((nib & 7u) * (nib & 7u)) / 49.0f * 127.0f;
+    int q = (int)lrintf(v);
+    return (int8_t)((nib & 8u) ? -q : q);
+}
+static unsigned m4_i8_to_nib(int8_t q) {
+    float a = fabsf((float)q) / 127.0f;
+    int k = (int)floorf(sqrtf(a) * 7.0f);
+    if (k < 7 && a - (float)(k * k) / 49.0f > (float)((k + 1) * (k + 1)) / 49.0f - a) k++;
+    if (k > 7) k = 7;
+    return k == 0 ? 0u : ((q < 0 ? 8u : 0u) | (unsigned)k);
+}
+
 // One optimizer launch over [e0, e0 + ne) of a tensor (block-aligned), momentum at m / ms / vr.
 static void opt_launch(size_t w_off, size_t blk_off, size_t e0, size_t ne, int8_t* m, __half* ms, __half* vr,
     float lr, float wd, float b1, float b2, float bc1_inv, float bc2_sqrt_inv, uint32_t seed,
@@ -1297,12 +1355,12 @@ static void opt_launch(size_t w_off, size_t blk_off, size_t e0, size_t ne, int8_
         cosmic_optimizer_v4_i8w_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
             G.params_i8 + (w_off - G.trunk_params) + e0, G.w_scale + (blk_off - G.trunk_blocks) + b0, G.grad_scratch + e0,
             m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-            is_first_micro, is_last_micro, inv_accum, e0);
+            is_first_micro, is_last_micro, inv_accum, e0, g_m4);
     } else {
         cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
             G.params_bf16 + w_off + e0, G.grad_scratch + e0,
             m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-            is_first_micro, is_last_micro, inv_accum, e0);
+            is_first_micro, is_last_micro, inv_accum, e0, g_m4);
     }
 }
 
@@ -1315,18 +1373,19 @@ static void run_opt_step(
     int is_first_micro, int is_last_micro, float inv_accum
 ) {
     size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+    if (g_m4 && ((w_off | cnt) & 1)) { fprintf(stderr, "[FATAL] --opt4 needs even tensor offsets/sizes\n"); exit(1); }
     if (!G.use_pinned_opt) { // momentum lives on the GPU
-        opt_launch(w_off, blk_off, 0, cnt, G.m_i8 + w_off, G.m_scale + blk_off, G.v_rms + blk_off,
+        opt_launch(w_off, blk_off, 0, cnt, G.m_i8 + MB(w_off), G.m_scale + blk_off, G.v_rms + blk_off,
             lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
         return;
     }
     if (!g_opt_overlap || G.max_w_blks < 2) { // serial: whole tensor through the staging buffer on the compute stream
-        CUDA_CHECK(cudaMemcpyAsync(G.opt_m_i8_dev,    G.m_i8 + w_off,      cnt * sizeof(int8_t),  cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpyAsync(G.opt_m_i8_dev,    G.m_i8 + MB(w_off),  MB(cnt),               cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpyAsync(G.opt_m_scale_dev, G.m_scale + blk_off, nblk * sizeof(__half), cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpyAsync(G.opt_v_rms_dev,   G.v_rms + blk_off,   nblk * sizeof(__half), cudaMemcpyHostToDevice));
         opt_launch(w_off, blk_off, 0, cnt, G.opt_m_i8_dev, G.opt_m_scale_dev, G.opt_v_rms_dev,
             lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
-        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + w_off,      G.opt_m_i8_dev,    cnt * sizeof(int8_t),  cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + MB(w_off),  G.opt_m_i8_dev,    MB(cnt),               cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off, G.opt_m_scale_dev, nblk * sizeof(__half), cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off,   G.opt_v_rms_dev,   nblk * sizeof(__half), cudaMemcpyDeviceToHost));
         return;
@@ -1341,11 +1400,11 @@ static void run_opt_step(
         size_t e0 = b0 * VOPT_BLK;
         size_t ne = (cnt - e0 < nb * VOPT_BLK) ? (cnt - e0) : nb * VOPT_BLK;
         int sl = G.opt_slot; G.opt_slot ^= 1;
-        int8_t* m  = G.opt_m_i8_dev    + (size_t)sl * ch_blk * VOPT_BLK;
+        int8_t* m  = G.opt_m_i8_dev    + MB((size_t)sl * ch_blk * VOPT_BLK);
         __half* ms = G.opt_m_scale_dev + (size_t)sl * ch_blk;
         __half* vr = G.opt_v_rms_dev   + (size_t)sl * ch_blk;
         CUDA_CHECK(cudaStreamWaitEvent(G.s_h2d, G.ev_free[sl], 0));
-        CUDA_CHECK(cudaMemcpyAsync(m,  G.m_i8 + w_off + e0,      ne * sizeof(int8_t), cudaMemcpyHostToDevice, G.s_h2d));
+        CUDA_CHECK(cudaMemcpyAsync(m,  G.m_i8 + MB(w_off + e0),  MB(ne),              cudaMemcpyHostToDevice, G.s_h2d));
         CUDA_CHECK(cudaMemcpyAsync(ms, G.m_scale + blk_off + b0, nb * sizeof(__half), cudaMemcpyHostToDevice, G.s_h2d));
         CUDA_CHECK(cudaMemcpyAsync(vr, G.v_rms + blk_off + b0,   nb * sizeof(__half), cudaMemcpyHostToDevice, G.s_h2d));
         CUDA_CHECK(cudaEventRecord(G.ev_in[sl], G.s_h2d));
@@ -1354,7 +1413,7 @@ static void run_opt_step(
             lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
         CUDA_CHECK(cudaEventRecord(G.ev_done[sl], 0));
         CUDA_CHECK(cudaStreamWaitEvent(G.s_d2h, G.ev_done[sl], 0));
-        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + w_off + e0,      m,  ne * sizeof(int8_t), cudaMemcpyDeviceToHost, G.s_d2h));
+        CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + MB(w_off + e0),  m,  MB(ne),              cudaMemcpyDeviceToHost, G.s_d2h));
         CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off + b0, ms, nb * sizeof(__half), cudaMemcpyDeviceToHost, G.s_d2h));
         CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off + b0,   vr, nb * sizeof(__half), cudaMemcpyDeviceToHost, G.s_d2h));
         CUDA_CHECK(cudaEventRecord(G.ev_free[sl], G.s_d2h));
@@ -1444,7 +1503,7 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
     int N = B * T, D = G.D, F = G.F, KN_D = G.KN_D, blk = 256;
     rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(
         G.x_cur, get_w_bf16(G.off_ln1_w[l], G.blk_ln1_w[l], (size_t)D, G.w_stage_bf16), G.h1_bf16, G.inv1, N, D);
-    CUDA_CHECK(cudaMemcpy(G.x_mid, G.x_cur, (size_t)N * D * sizeof(float), cudaMemcpyDeviceToDevice));
+    CUDA_CHECK(cudaMemcpyAsync(G.x_mid, G.x_cur, (size_t)N * D * sizeof(float), cudaMemcpyDeviceToDevice, 0));
 
     // 1. Fused Scoped Attention v2 + 2D Grid + Native WIPE (single D -> 2D GEMM!)
     linear_fwd_bf16_in(G.h1_bf16, G.off_mem_ug[l], G.blk_mem_ug[l], G.ug_a, N, D, 2 * D);
@@ -1484,18 +1543,32 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
         moe_topk_route_kernel<<<(N + blk - 1) / blk, blk>>>(
             G.moe_r_logits, G.moe_top_idx, G.moe_top_w, G.moe_probs, G.moe_exp_counts, N, E, K);
 
-        int h_counts[MAX_EXPERTS], h_offsets[MAX_EXPERTS];
-        CUDA_CHECK(cudaMemcpy(h_counts, G.moe_exp_counts, (size_t)E * sizeof(int), cudaMemcpyDeviceToHost));
-        int off = 0;
-        for (int e = 0; e < E; e++) { h_offsets[e] = off; off += h_counts[e]; }
-        CUDA_CHECK(cudaMemcpy(G.moe_exp_offsets, h_offsets, (size_t)E * sizeof(int), cudaMemcpyHostToDevice));
-        CUDA_CHECK(cudaMemset(G.moe_exp_cursors, 0, (size_t)E * sizeof(int)));
+        int *h_counts = G.h_moe_counts, *h_offsets = G.h_moe_offsets;
+        if (g_moe_async) {
+            // offsets on the GPU; the counts (needed on the host to size each expert's GEMMs) go to pinned RAM
+            // asynchronously, and the host waits on them only after the dispatch build and residual copy are queued
+            moe_offsets_scan_kernel<<<1, 1>>>(G.moe_exp_counts, G.moe_exp_offsets, G.moe_exp_cursors, E);
+            CUDA_CHECK(cudaMemcpyAsync(h_counts, G.moe_exp_counts, (size_t)E * sizeof(int), cudaMemcpyDeviceToHost, 0));
+            CUDA_CHECK(cudaEventRecord(G.ev_moe, 0));
+        } else {
+            CUDA_CHECK(cudaMemcpy(h_counts, G.moe_exp_counts, (size_t)E * sizeof(int), cudaMemcpyDeviceToHost));
+            int off = 0;
+            for (int e = 0; e < E; e++) { h_offsets[e] = off; off += h_counts[e]; }
+            CUDA_CHECK(cudaMemcpy(G.moe_exp_offsets, h_offsets, (size_t)E * sizeof(int), cudaMemcpyHostToDevice));
+            CUDA_CHECK(cudaMemset(G.moe_exp_cursors, 0, (size_t)E * sizeof(int)));
+        }
         moe_build_dispatch_kernel<<<(N + blk - 1) / blk, blk>>>(
             G.moe_top_idx, G.moe_top_w, G.moe_exp_offsets, G.moe_exp_cursors,
             G.moe_disp_tok, G.moe_disp_w, G.moe_disp_kslot, N, K);
+        if (!skip_moe_experts)
+            CUDA_CHECK(cudaMemcpyAsync(x_out, G.x_mid, (size_t)N * D * sizeof(float), cudaMemcpyDeviceToDevice, 0));
+        if (g_moe_async) {
+            CUDA_CHECK(cudaEventSynchronize(G.ev_moe));
+            int off = 0;
+            for (int e = 0; e < E; e++) { h_offsets[e] = off; off += h_counts[e]; }
+        }
 
         if (!skip_moe_experts) {
-            CUDA_CHECK(cudaMemcpy(x_out, G.x_mid, (size_t)N * D * sizeof(float), cudaMemcpyDeviceToDevice));
             for (int e = 0; e < E; e++) {
                 int M = h_counts[e];
                 if (M == 0) continue;
@@ -1522,7 +1595,7 @@ static void forward_pass(int B, int T, const uint16_t* d_idx, int track_stats, i
     for (int l = 0; l < G.L; l++) {
         if (save_ckpts) fp32_to_bf16_kernel<<<(int)((nd + 255) / 256), 256>>>(G.x_cur, G.x_ckpt[l], nd);
         forward_layer(l, B, T, d_idx, track_stats, G.t4, 0);
-        CUDA_CHECK(cudaMemcpy(G.x_cur, G.t4, nd * sizeof(float), cudaMemcpyDeviceToDevice));
+        CUDA_CHECK(cudaMemcpyAsync(G.x_cur, G.t4, nd * sizeof(float), cudaMemcpyDeviceToDevice, 0));
     }
     if (save_ckpts) fp32_to_bf16_kernel<<<(int)((nd + 255) / 256), 256>>>(G.x_cur, G.x_ckpt[G.L], nd);
 
@@ -1589,6 +1662,7 @@ EXPORT void cosmic_gpu_free(void) {
     if (G.moe_disp_w) { cudaFree(G.moe_disp_w); G.moe_disp_w = NULL; }
     if (G.moe_top_idx) { cudaFree(G.moe_top_idx); G.moe_top_idx = NULL; }
     if (G.moe_exp_counts) { cudaFree(G.moe_exp_counts); G.moe_exp_counts = NULL; }
+    if (G.h_moe_counts) { cudaFreeHost(G.h_moe_counts); G.h_moe_counts = NULL; cudaEventDestroy(G.ev_moe); }
     if (G.moe_exp_offsets) { cudaFree(G.moe_exp_offsets); G.moe_exp_offsets = NULL; }
     if (G.moe_exp_cursors) { cudaFree(G.moe_exp_cursors); G.moe_exp_cursors = NULL; }
     if (G.moe_disp_tok) { cudaFree(G.moe_disp_tok); G.moe_disp_tok = NULL; }
@@ -1683,10 +1757,10 @@ EXPORT uint64_t cosmic_gpu_init(
 
     // Cosmic Optimizer v4 (1.0625 B/param): GPU VRAM OR Pinned System RAM!
     if (G.use_pinned_opt) {
-        CUDA_CHECK(cudaMallocHost(&G.m_i8,    p_off * sizeof(int8_t)));
+        CUDA_CHECK(cudaMallocHost(&G.m_i8,    MB(p_off) + 1));
         CUDA_CHECK(cudaMallocHost(&G.m_scale, b_off * sizeof(__half)));
         CUDA_CHECK(cudaMallocHost(&G.v_rms,   b_off * sizeof(__half)));
-        memset(G.m_i8,    0, p_off * sizeof(int8_t));
+        memset(G.m_i8,    0, MB(p_off) + 1);
         memset(G.m_scale, 0, b_off * sizeof(__half));
         memset(G.v_rms,   0, b_off * sizeof(__half));
         CUDA_CHECK(cudaMalloc(&G.opt_m_i8_dev,    G.max_w_blks * VOPT_BLK * sizeof(int8_t)));
@@ -1701,10 +1775,10 @@ EXPORT uint64_t cosmic_gpu_init(
         CUDA_CHECK(cudaMalloc(&G.opt_m_scale_dev, G.max_w_blks * sizeof(__half)));
         CUDA_CHECK(cudaMalloc(&G.opt_v_rms_dev,   G.max_w_blks * sizeof(__half)));
     } else {
-        CUDA_CHECK(cudaMalloc(&G.m_i8,        p_off * sizeof(int8_t)));
+        CUDA_CHECK(cudaMalloc(&G.m_i8,        MB(p_off) + 1));
         CUDA_CHECK(cudaMalloc(&G.m_scale,     b_off * sizeof(__half)));
         CUDA_CHECK(cudaMalloc(&G.v_rms,       b_off * sizeof(__half)));
-        CUDA_CHECK(cudaMemset(G.m_i8,    0,   p_off * sizeof(int8_t)));
+        CUDA_CHECK(cudaMemset(G.m_i8,    0,   MB(p_off) + 1));
         CUDA_CHECK(cudaMemset(G.m_scale, 0,   b_off * sizeof(__half)));
         CUDA_CHECK(cudaMemset(G.v_rms,   0,   b_off * sizeof(__half)));
     }
@@ -1811,6 +1885,8 @@ EXPORT uint64_t cosmic_gpu_init(
         CUDA_CHECK(cudaMalloc(&G.moe_disp_w,     (size_t)N * TOP_K * sizeof(float)));
         CUDA_CHECK(cudaMalloc(&G.moe_top_idx,    (size_t)N * TOP_K * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&G.moe_exp_counts, (size_t)E * sizeof(int)));
+        CUDA_CHECK(cudaMallocHost(&G.h_moe_counts, MAX_EXPERTS * sizeof(int)));
+        CUDA_CHECK(cudaEventCreateWithFlags(&G.ev_moe, cudaEventDisableTiming));
         CUDA_CHECK(cudaMalloc(&G.moe_exp_offsets,(size_t)E * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&G.moe_exp_cursors,(size_t)E * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&G.moe_disp_tok,   (size_t)N * TOP_K * sizeof(int)));
@@ -1843,7 +1919,7 @@ EXPORT uint64_t cosmic_gpu_init(
     size_t fm = 0, tm = 0;
     CUDA_CHECK(cudaMemGetInfo(&fm, &tm));
     if (out_vram_mb) *out_vram_mb = (double)(tm - fm) / (1024.0 * 1024.0);
-    if (out_opt_mb)  *out_opt_mb  = (double)(p_off * sizeof(int8_t) + 2 * b_off * sizeof(__half)) / (1024.0 * 1024.0);
+    if (out_opt_mb)  *out_opt_mb  = (double)(MB(p_off) + 2 * b_off * sizeof(__half)) / (1024.0 * 1024.0);
     if (out_active_params) *out_active_params = (uint64_t)active_p;
     return (uint64_t)p_off;
 }
@@ -2248,23 +2324,23 @@ EXPORT int cosmic_gpu_opt_overlap_selftest(long long* out_bytes_diff, int* out_c
         size_t wbytes = i8 ? cnt : cnt * 2, sbytes = i8 ? nblk * 2 : 0;
         void* wdev = i8 ? (void*)(G.params_i8 + (w_off - G.trunk_params)) : (void*)(G.params_bf16 + w_off);
         void* sdev = i8 ? (void*)(G.w_scale + (blk_off - G.trunk_blocks)) : NULL;
-        size_t hm = cnt + nblk * 4; // host momentum bytes: m_i8 + m_scale + v_rms
+        size_t mb = MB(cnt), hm = mb + nblk * 4; // host momentum bytes: m + m_scale + v_rms
         std::vector<char> w0(wbytes), s0(sbytes), m0(hm), wA(wbytes), sA(sbytes), mA(hm), wB(wbytes), sB(sbytes), mB(hm);
         auto grab = [&](std::vector<char>& w, std::vector<char>& sc, std::vector<char>& m) {
             CUDA_CHECK(cudaDeviceSynchronize());
             CUDA_CHECK(cudaMemcpy(w.data(), wdev, wbytes, cudaMemcpyDeviceToHost));
             if (sbytes) CUDA_CHECK(cudaMemcpy(sc.data(), sdev, sbytes, cudaMemcpyDeviceToHost));
-            memcpy(m.data(), G.m_i8 + w_off, cnt);
-            memcpy(m.data() + cnt, G.m_scale + blk_off, nblk * 2);
-            memcpy(m.data() + cnt + nblk * 2, G.v_rms + blk_off, nblk * 2);
+            memcpy(m.data(), G.m_i8 + MB(w_off), mb);
+            memcpy(m.data() + mb, G.m_scale + blk_off, nblk * 2);
+            memcpy(m.data() + mb + nblk * 2, G.v_rms + blk_off, nblk * 2);
         };
         auto put = [&](const std::vector<char>& w, const std::vector<char>& sc, const std::vector<char>& m) {
             CUDA_CHECK(cudaDeviceSynchronize());
             CUDA_CHECK(cudaMemcpy(wdev, w.data(), wbytes, cudaMemcpyHostToDevice));
             if (sbytes) CUDA_CHECK(cudaMemcpy(sdev, sc.data(), sbytes, cudaMemcpyHostToDevice));
-            memcpy(G.m_i8 + w_off, m.data(), cnt);
-            memcpy(G.m_scale + blk_off, m.data() + cnt, nblk * 2);
-            memcpy(G.v_rms + blk_off, m.data() + cnt + nblk * 2, nblk * 2);
+            memcpy(G.m_i8 + MB(w_off), m.data(), mb);
+            memcpy(G.m_scale + blk_off, m.data() + mb, nblk * 2);
+            memcpy(G.v_rms + blk_off, m.data() + mb + nblk * 2, nblk * 2);
         };
         grab(w0, s0, m0);
         for (int mode = 0; mode < 2; mode++) {
@@ -2290,6 +2366,49 @@ EXPORT int cosmic_gpu_opt_overlap_selftest(long long* out_bytes_diff, int* out_c
 }
 
 EXPORT void cosmic_gpu_set_opt_overlap(int on) { g_opt_overlap = on ? 1 : 0; }
+EXPORT void cosmic_gpu_set_m4(int on) { g_m4 = on ? 1 : 0; } // call before cosmic_gpu_init
+EXPORT void cosmic_gpu_set_moe_async(int on) { g_moe_async = on ? 1 : 0; }
+
+// 4-bit momentum codec test. (1) Unbiased: each of 16,384 values in [-1, 1] is encoded with 4,096 different seeds;
+// bias = mean decoded value - input, z = bias / its standard error. Unbiased rounding gives z ~ N(0, 1): max |z|
+// must stay under 6 and the RMS of z must be near 1 (a real bias pushes both up). (2) Every level decodes and
+// re-encodes to itself. (3) Checkpoint conversion: nibble -> INT8 -> nibble is the identity for all 15 codes.
+__global__ void m4_bias_kernel(float* z, int n, int seeds) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float x = -1.0f + 2.0f * (float)i / (float)(n - 1);
+    double acc = 0.0, acc2 = 0.0;
+    for (int s = 0; s < seeds; s++) {
+        double d = (double)m4_decode(m4_encode_sr(x, (uint32_t)i * 2654435761u ^ (uint32_t)s * 0x9E3779B1u)) - x;
+        acc += d; acc2 += d * d;
+    }
+    double mean = acc / seeds, var = acc2 / seeds - mean * mean;
+    // all draws landed on one level (x sits on a level, or the other outcome is rarer than ~1 / seeds): the bias
+    // can then be at most (rare probability) x (level spacing), under 5e-4 here
+    z[i] = var > 1e-12 ? (float)(mean / sqrt(var / seeds)) : (fabs(mean) < 5e-4 ? 0.0f : 99.0f);
+    if (i < 15) { // level round trip: 0, +-1..7
+        int k = i < 8 ? i : i - 7; float v = m4_level(k) * (i < 8 ? 1.0f : -1.0f);
+        if (m4_decode(m4_encode_sr(v, 12345u)) != v) z[i] = 99.0f;
+    }
+}
+EXPORT int cosmic_gpu_m4_selftest(float* out_max_z, float* out_rms_z) {
+    const int n = 16384, seeds = 4096;
+    float* d; CUDA_CHECK(cudaMalloc(&d, n * sizeof(float)));
+    m4_bias_kernel<<<(n + 255) / 256, 256>>>(d, n, seeds);
+    std::vector<float> h(n);
+    CUDA_CHECK(cudaMemcpy(h.data(), d, n * sizeof(float), cudaMemcpyDeviceToHost));
+    cudaFree(d);
+    float mz = 0.0f; double s2 = 0.0; int fails = 0;
+    for (float zz : h) { mz = fmaxf(mz, fabsf(zz)); s2 += (double)zz * zz; }
+    float rz = (float)sqrt(s2 / n);
+    if (mz > 6.0f || rz < 0.8f || rz > 1.2f) fails++;
+    for (unsigned nib = 0; nib < 16; nib++) {
+        if (nib == 8) continue; // -0 is never written
+        if (m4_i8_to_nib(m4_nib_to_i8(nib)) != nib) fails++;
+    }
+    *out_max_z = mz; *out_rms_z = rz;
+    return fails;
+}
 
 // Sequence packing: h_lpos = position of every token inside its own example (B*T values, 0 = an example starts
 // here), or NULL to switch packing off (one example per row, state reset only at t = 0).
@@ -2392,9 +2511,13 @@ EXPORT float cosmic_gpu_train_micro_step(
                 G.t3, N, D, 2 * F, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
         } else {
             int E = G.E, K = G.TOP_K;
+            // counts / offsets of this layer's routing, from the forward_layer recompute just above (no second round trip)
             int h_counts[MAX_EXPERTS], h_offsets[MAX_EXPERTS];
-            CUDA_CHECK(cudaMemcpy(h_counts, G.moe_exp_counts, (size_t)E * sizeof(int), cudaMemcpyDeviceToHost));
-            CUDA_CHECK(cudaMemcpy(h_offsets, G.moe_exp_offsets, (size_t)E * sizeof(int), cudaMemcpyDeviceToHost));
+            if (g_moe_async) { memcpy(h_counts, G.h_moe_counts, E * sizeof(int)); memcpy(h_offsets, G.h_moe_offsets, E * sizeof(int)); }
+            else {
+                CUDA_CHECK(cudaMemcpy(h_counts, G.moe_exp_counts, (size_t)E * sizeof(int), cudaMemcpyDeviceToHost));
+                CUDA_CHECK(cudaMemcpy(h_offsets, G.moe_exp_offsets, (size_t)E * sizeof(int), cudaMemcpyDeviceToHost));
+            }
             CUDA_CHECK(cudaMemset(G.t3, 0, nd * sizeof(float)));
             CUDA_CHECK(cudaMemset(G.moe_d_top_w, 0, (size_t)N * K * sizeof(float)));
 
@@ -2598,6 +2721,42 @@ static int stream_f2h(FILE* fp, void* h_ptr, size_t total_bytes) {
     return (fread(h_ptr, 1, total_bytes, fp) == total_bytes) ? 0 : -2;
 }
 
+// Checkpoints always store momentum in the INT8 layout (value = i8 / 127 * block scale), so --opt4 runs can
+// resume any checkpoint and any run can resume an --opt4 checkpoint. Save expands each nibble to the nearest
+// INT8 value; load picks the nearest 4-bit level (deterministic).
+static int m4_save_as_i8(FILE* fp) {
+    const size_t CH = (size_t)1 << 24; // elements per chunk (even)
+    std::vector<int8_t> packed(CH / 2), out(CH);
+    for (size_t e = 0; e < G.num_params; e += CH) {
+        size_t n = (G.num_params - e < CH) ? G.num_params - e : CH;
+        size_t nb = (n + 1) / 2;
+        if (G.use_pinned_opt) memcpy(packed.data(), G.m_i8 + e / 2, nb);
+        else CUDA_CHECK(cudaMemcpy(packed.data(), G.m_i8 + e / 2, nb, cudaMemcpyDeviceToHost));
+        for (size_t i = 0; i < n; i++) {
+            unsigned b = (unsigned)(uint8_t)packed[i / 2];
+            out[i] = m4_nib_to_i8((i & 1) ? (b >> 4) : (b & 15u));
+        }
+        if (fwrite(out.data(), 1, n, fp) != n) return -4;
+    }
+    return 0;
+}
+static int m4_load_from_i8(FILE* fp) {
+    const size_t CH = (size_t)1 << 24;
+    std::vector<int8_t> in(CH), packed(CH / 2);
+    for (size_t e = 0; e < G.num_params; e += CH) {
+        size_t n = (G.num_params - e < CH) ? G.num_params - e : CH;
+        size_t nb = (n + 1) / 2;
+        if (fread(in.data(), 1, n, fp) != n) return -5;
+        for (size_t i = 0; i < nb; i++) {
+            unsigned lo = m4_i8_to_nib(in[2 * i]), hi = (2 * i + 1 < n) ? m4_i8_to_nib(in[2 * i + 1]) : 0u;
+            packed[i] = (int8_t)(uint8_t)(lo | (hi << 4));
+        }
+        if (G.use_pinned_opt) memcpy(G.m_i8 + e / 2, packed.data(), nb);
+        else CUDA_CHECK(cudaMemcpy(G.m_i8 + e / 2, packed.data(), nb, cudaMemcpyHostToDevice));
+    }
+    return 0;
+}
+
 EXPORT int cosmic_gpu_save_ckpt(const char* path) {
     opt_drain();
     FILE* fp = fopen(path, "wb");
@@ -2629,7 +2788,16 @@ EXPORT int cosmic_gpu_save_ckpt(const char* path) {
     } else {
         rc |= stream_d2f(fp, G.params_bf16, G.num_params * sizeof(__nv_bfloat16));
     }
-    if (G.use_pinned_opt) {
+    if (g_m4) {
+        rc |= m4_save_as_i8(fp);
+        if (G.use_pinned_opt) {
+            rc |= stream_h2f(fp, G.m_scale, G.num_blocks * sizeof(__half));
+            rc |= stream_h2f(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+        } else {
+            rc |= stream_d2f(fp, G.m_scale, G.num_blocks * sizeof(__half));
+            rc |= stream_d2f(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+        }
+    } else if (G.use_pinned_opt) {
         rc |= stream_h2f(fp, G.m_i8,    G.num_params * sizeof(int8_t));
         rc |= stream_h2f(fp, G.m_scale, G.num_blocks * sizeof(__half));
         rc |= stream_h2f(fp, G.v_rms,   G.num_blocks * sizeof(__half));
@@ -2669,7 +2837,16 @@ EXPORT int cosmic_gpu_load_ckpt(const char* path) {
     } else {
         rc |= stream_f2d(fp, G.params_bf16, G.num_params * sizeof(__nv_bfloat16));
     }
-    if (G.use_pinned_opt) {
+    if (g_m4) {
+        rc |= m4_load_from_i8(fp);
+        if (G.use_pinned_opt) {
+            rc |= stream_f2h(fp, G.m_scale, G.num_blocks * sizeof(__half));
+            rc |= stream_f2h(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+        } else {
+            rc |= stream_f2d(fp, G.m_scale, G.num_blocks * sizeof(__half));
+            rc |= stream_f2d(fp, G.v_rms,   G.num_blocks * sizeof(__half));
+        }
+    } else if (G.use_pinned_opt) {
         rc |= stream_f2h(fp, G.m_i8,    G.num_params * sizeof(int8_t));
         rc |= stream_f2h(fp, G.m_scale, G.num_blocks * sizeof(__half));
         rc |= stream_f2h(fp, G.v_rms,   G.num_blocks * sizeof(__half));
