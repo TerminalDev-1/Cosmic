@@ -469,6 +469,243 @@ __global__ void knowledge_surgical_bwd_kernel(
 // ---------------------------------------------------------------------------
 // 5. SwiGLU (BF16 out!), Active-Brain Sparse MoE Routing, Residual & CE Loss
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 4b. COSMIC ATTENTION (Cosmic V2): M memory slots per layer, read and written by content.
+// ---------------------------------------------------------------------------
+// Each sequence carries M slots, every slot a key K_i (S floats) and a value V_i (S floats), all zero
+// at t = 0. A token never compares itself with other tokens: it only talks to the M slots, so the cost
+// per token is O(M * S) whatever the context length (no T x T table, no KV cache).
+// Per token t, from its projection p_t = [q (S) | kw (S) | vw (S) | z (1) | addr (M)]:
+//   READ  (from the slots as they were BEFORE this token, strictly causal):
+//         s_i = (q . K_i) / sqrt(S),  pr = softmax(s),  r_t = sum_i pr_i V_i        -> r_t (S) is the output
+//   WRITE (after the read):
+//         w = softmax(addr),  g = sigmoid(z),  a_i = g * w_i  (in [0, 1])
+//         K_i <- K_i + a_i (kw - K_i),  V_i <- V_i + a_i (vw - V_i)
+// Slots are convex blends of written vectors, so they stay bounded (no WIPE needed).
+// Backward replays the forward from snapshots taken every SLOT_CHUNK tokens (same idea as the WIPE
+// backward): per chunk it recomputes the slot states, then sweeps the chunk in reverse.
+#define SLOT_CHUNK 32
+static int g_slots_m = 0, g_slots_s = 64; // M = 0: off (exact v0.7 model)
+
+__device__ __forceinline__ float warp_sum(float v) {
+    for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+    return v;
+}
+
+// One block per sequence. Shared layout (floats): sq[S] skw[S] svw[S] sr[S] sp[M] sw[M] sa[M] misc[4]
+// One forward step for the block: reads/updates K, V (global, private to this sequence).
+__device__ void slot_fwd_step(const float* __restrict__ pt, float* K, float* V, float* sh,
+                              float* r_out, __nv_bfloat16* r_out_bf16, int M, int S) {
+    int tid = threadIdx.x, nth = blockDim.x, lane = tid & 31, warp = tid >> 5, nw = nth >> 5;
+    float *sq = sh, *skw = sh + S, *svw = sh + 2 * S, *sr = sh + 3 * S;
+    float *sp = sh + 4 * S, *sw = sp + M, *sa = sw + M, *misc = sa + M;
+    const float c = rsqrtf((float)S);
+    for (int i = tid; i < S; i += nth) { sq[i] = pt[i]; skw[i] = pt[S + i]; svw[i] = pt[2 * S + i]; }
+    __syncthreads();
+    // read scores: one warp per slot
+    for (int i = warp; i < M; i += nw) {
+        float acc = 0.0f;
+        for (int s = lane; s < S; s += 32) acc += sq[s] * K[(size_t)i * S + s];
+        acc = warp_sum(acc);
+        if (lane == 0) sp[i] = acc * c;
+    }
+    __syncthreads();
+    if (warp == 0) {          // read softmax
+        float mx = -1e30f;
+        for (int i = lane; i < M; i += 32) mx = fmaxf(mx, sp[i]);
+        for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+        float sum = 0.0f;
+        for (int i = lane; i < M; i += 32) { float e = expf(sp[i] - mx); sp[i] = e; sum += e; }
+        sum = warp_sum(sum);
+        float inv = 1.0f / sum;
+        for (int i = lane; i < M; i += 32) sp[i] *= inv;
+    } else if (warp == 1) {   // write address softmax + gate
+        const float* addr = pt + 3 * S + 1;
+        float mx = -1e30f;
+        for (int i = lane; i < M; i += 32) mx = fmaxf(mx, addr[i]);
+        for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+        float sum = 0.0f;
+        for (int i = lane; i < M; i += 32) { float e = expf(addr[i] - mx); sw[i] = e; sum += e; }
+        sum = warp_sum(sum);
+        float inv = 1.0f / sum;
+        float g = 1.0f / (1.0f + expf(-pt[3 * S]));
+        for (int i = lane; i < M; i += 32) { sw[i] *= inv; sa[i] = g * sw[i]; }
+        if (lane == 0) misc[0] = g;
+    }
+    __syncthreads();
+    for (int s = tid; s < S; s += nth) {
+        float acc = 0.0f;
+        for (int i = 0; i < M; i++) acc += sp[i] * V[(size_t)i * S + s];
+        sr[s] = acc;
+        if (r_out) r_out[s] = acc;
+        if (r_out_bf16) r_out_bf16[s] = __float2bfloat16(acc);
+    }
+    __syncthreads();
+    for (int e = tid; e < M * S; e += nth) {
+        int i = e / S, s = e - i * S;
+        float a = sa[i];
+        K[e] += a * (skw[s] - K[e]);
+        V[e] += a * (svw[s] - V[e]);
+    }
+    __syncthreads();
+}
+
+// Forward over the whole sequence. P = 3S + 1 + M. state: B x 2MS scratch.
+__global__ void cosmic_slots_fwd_kernel(const float* __restrict__ proj, __nv_bfloat16* __restrict__ r_bf16,
+                                        float* __restrict__ r_f32, float* __restrict__ state, int T, int M, int S) {
+    extern __shared__ float sh[];
+    int b = blockIdx.x, P = 3 * S + 1 + M;
+    float* K = state + (size_t)b * 2 * M * S;
+    float* V = K + (size_t)M * S;
+    for (int e = threadIdx.x; e < M * S; e += blockDim.x) { K[e] = 0.0f; V[e] = 0.0f; }
+    __syncthreads();
+    for (int t = 0; t < T; t++) {
+        size_t row = (size_t)b * T + t;
+        slot_fwd_step(proj + row * P, K, V, sh, r_f32 ? r_f32 + row * S : NULL, r_bf16 ? r_bf16 + row * S : NULL, M, S);
+    }
+}
+
+// Backward. dr: N x S (grad of r), dproj: N x P (output). Scratch per sequence:
+//   state 2MS (current K,V), dstate 2MS (grad wrt state AFTER the current step),
+//   snap nch x 2MS (state at each chunk start), cbuf SLOT_CHUNK x 2MS (state BEFORE each step of a chunk).
+__global__ void cosmic_slots_bwd_kernel(const float* __restrict__ proj, const float* __restrict__ dr,
+                                        float* __restrict__ dproj, float* __restrict__ state, float* __restrict__ dstate,
+                                        float* __restrict__ snap, float* __restrict__ cbuf, int T, int M, int S) {
+    extern __shared__ float sh[];
+    int b = blockIdx.x, P = 3 * S + 1 + M, MS = M * S;
+    int tid = threadIdx.x, nth = blockDim.x, lane = tid & 31, warp = tid >> 5, nw = nth >> 5;
+    int nch = (T + SLOT_CHUNK - 1) / SLOT_CHUNK;
+    float* K = state + (size_t)b * 2 * MS;
+    float* V = K + MS;
+    float* dK = dstate + (size_t)b * 2 * MS;
+    float* dV = dK + MS;
+    float* sn = snap + (size_t)b * nch * 2 * MS;
+    float* cb = cbuf + (size_t)b * SLOT_CHUNK * 2 * MS;
+    const float c = rsqrtf((float)S);
+
+    // pass 1: forward, keep the state at every chunk start
+    for (int e = tid; e < MS; e += nth) { K[e] = 0.0f; V[e] = 0.0f; dK[e] = 0.0f; dV[e] = 0.0f; }
+    __syncthreads();
+    for (int t = 0; t < T; t++) {
+        if (t % SLOT_CHUNK == 0) {
+            float* dst = sn + (size_t)(t / SLOT_CHUNK) * 2 * MS;
+            for (int e = tid; e < 2 * MS; e += nth) dst[e] = K[e]; // K and V are contiguous
+            __syncthreads();
+        }
+        slot_fwd_step(proj + ((size_t)b * T + t) * P, K, V, sh, NULL, NULL, M, S);
+    }
+
+    // shared: sq skw svw sdr (S each) | sp sw sa sda sds (M each) | misc
+    float *sq = sh, *skw = sh + S, *svw = sh + 2 * S, *sdr = sh + 3 * S;
+    float *sp = sh + 4 * S, *sw = sp + M, *sa = sw + M, *sda = sa + M, *sds = sda + M, *misc = sds + M;
+
+    // pass 2: chunks in reverse
+    for (int ch = nch - 1; ch >= 0; ch--) {
+        int t0 = ch * SLOT_CHUNK, t1 = min(T, t0 + SLOT_CHUNK);
+        const float* src = sn + (size_t)ch * 2 * MS;
+        for (int e = tid; e < 2 * MS; e += nth) K[e] = src[e];
+        __syncthreads();
+        for (int t = t0; t < t1; t++) {
+            float* dst = cb + (size_t)(t - t0) * 2 * MS;
+            for (int e = tid; e < 2 * MS; e += nth) dst[e] = K[e];
+            __syncthreads();
+            slot_fwd_step(proj + ((size_t)b * T + t) * P, K, V, sh, NULL, NULL, M, S);
+        }
+        for (int t = t1 - 1; t >= t0; t--) {
+            const float* Kb = cb + (size_t)(t - t0) * 2 * MS; // state BEFORE step t
+            const float* Vb = Kb + MS;
+            size_t row = (size_t)b * T + t;
+            const float* pt = proj + row * P;
+            float* dpt = dproj + row * P;
+            for (int i = tid; i < S; i += nth) { sq[i] = pt[i]; skw[i] = pt[S + i]; svw[i] = pt[2 * S + i]; sdr[i] = dr[row * S + i]; }
+            __syncthreads();
+            // recompute read scores
+            for (int i = warp; i < M; i += nw) {
+                float acc = 0.0f;
+                for (int s = lane; s < S; s += 32) acc += sq[s] * Kb[(size_t)i * S + s];
+                acc = warp_sum(acc);
+                if (lane == 0) sp[i] = acc * c;
+            }
+            __syncthreads();
+            if (warp == 0) {
+                float mx = -1e30f;
+                for (int i = lane; i < M; i += 32) mx = fmaxf(mx, sp[i]);
+                for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+                float sum = 0.0f;
+                for (int i = lane; i < M; i += 32) { float e = expf(sp[i] - mx); sp[i] = e; sum += e; }
+                sum = warp_sum(sum);
+                float inv = 1.0f / sum;
+                for (int i = lane; i < M; i += 32) sp[i] *= inv;
+            } else if (warp == 1) {
+                const float* addr = pt + 3 * S + 1;
+                float mx = -1e30f;
+                for (int i = lane; i < M; i += 32) mx = fmaxf(mx, addr[i]);
+                for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+                float sum = 0.0f;
+                for (int i = lane; i < M; i += 32) { float e = expf(addr[i] - mx); sw[i] = e; sum += e; }
+                sum = warp_sum(sum);
+                float inv = 1.0f / sum;
+                float g = 1.0f / (1.0f + expf(-pt[3 * S]));
+                for (int i = lane; i < M; i += 32) { sw[i] *= inv; sa[i] = g * sw[i]; }
+                if (lane == 0) misc[0] = g;
+            }
+            __syncthreads();
+            // per slot: da_i (write) and dp_i (read), one warp per slot
+            for (int i = warp; i < M; i += nw) {
+                float da = 0.0f, dp = 0.0f;
+                for (int s = lane; s < S; s += 32) {
+                    size_t e = (size_t)i * S + s;
+                    da += dK[e] * (skw[s] - Kb[e]) + dV[e] * (svw[s] - Vb[e]);
+                    dp += sdr[s] * Vb[e];
+                }
+                da = warp_sum(da);
+                dp = warp_sum(dp);
+                if (lane == 0) { sda[i] = da; sds[i] = dp; }
+            }
+            __syncthreads();
+            if (warp == 0) {          // read softmax backward: ds = p (dp - sum p dp)
+                float acc = 0.0f;
+                for (int i = lane; i < M; i += 32) acc += sp[i] * sds[i];
+                acc = warp_sum(acc);
+                for (int i = lane; i < M; i += 32) sds[i] = sp[i] * (sds[i] - acc);
+            } else if (warp == 1) {   // write address + gate backward
+                float g = misc[0];
+                float dg = 0.0f, wdw = 0.0f;
+                for (int i = lane; i < M; i += 32) { dg += sw[i] * sda[i]; wdw += sw[i] * (g * sda[i]); }
+                dg = warp_sum(dg);
+                wdw = warp_sum(wdw);
+                for (int i = lane; i < M; i += 32) dpt[3 * S + 1 + i] = sw[i] * (g * sda[i] - wdw);
+                if (lane == 0) dpt[3 * S] = dg * g * (1.0f - g);
+            }
+            __syncthreads();
+            // dq, dkw, dvw (per s, loop over slots)
+            for (int s = tid; s < S; s += nth) {
+                float dq = 0.0f, dkw = 0.0f, dvw = 0.0f;
+                for (int i = 0; i < M; i++) {
+                    size_t e = (size_t)i * S + s;
+                    dq += sds[i] * Kb[e];
+                    dkw += sa[i] * dK[e];
+                    dvw += sa[i] * dV[e];
+                }
+                dpt[s] = dq * c;
+                dpt[S + s] = dkw;
+                dpt[2 * S + s] = dvw;
+            }
+            __syncthreads();
+            // carry the state gradient to BEFORE step t
+            for (int e = tid; e < MS; e += nth) {
+                int i = e / S, s = e - i * S;
+                float a = sa[i];
+                dK[e] = (1.0f - a) * dK[e] + c * sds[i] * sq[s];
+                dV[e] = (1.0f - a) * dV[e] + sp[i] * sdr[s];
+            }
+            __syncthreads();
+        }
+    }
+}
+
+static size_t slots_smem_bytes(int M, int S) { return (size_t)(4 * S + 5 * M + 4) * sizeof(float); }
+
 __global__ void swiglu_fwd_bf16_kernel(const float* __restrict__ gu, __nv_bfloat16* __restrict__ out_bf16, int N, int F) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= N * F) return;
@@ -944,6 +1181,8 @@ typedef struct {
     size_t off_mem_out[MAX_LAYERS],  blk_mem_out[MAX_LAYERS];
     size_t off_kn_in[MAX_LAYERS],    blk_kn_in[MAX_LAYERS];
     size_t off_kn_out[MAX_LAYERS],   blk_kn_out[MAX_LAYERS];
+    size_t off_sl_in[MAX_LAYERS],    blk_sl_in[MAX_LAYERS];    // Cosmic Attention: D x (3S + 1 + M)
+    size_t off_sl_out[MAX_LAYERS],   blk_sl_out[MAX_LAYERS];   // Cosmic Attention: S x D
     size_t off_ln2_w[MAX_LAYERS],    blk_ln2_w[MAX_LAYERS];
     size_t off_router[MAX_LAYERS],   blk_router[MAX_LAYERS];   // Sparse MoE router (D x E)
     size_t off_ffn_gu[MAX_LAYERS][MAX_EXPERTS],   blk_ffn_gu[MAX_LAYERS][MAX_EXPERTS];
@@ -974,6 +1213,11 @@ typedef struct {
     int   *moe_top_idx, *moe_exp_counts, *moe_exp_offsets, *moe_exp_cursors, *moe_disp_tok, *moe_disp_kslot;
     __nv_bfloat16 *moe_in_bf16;
     float *moe_exp_out, *moe_d_in;
+
+    // 6. Cosmic Attention workspace (allocated only when SLOTS_M > 0)
+    int SLOTS_M, SLOTS_S, SLOTS_P;
+    float *sl_proj, *sl_dproj, *sl_state, *sl_dstate, *sl_snap, *sl_cbuf;
+    __nv_bfloat16 *sl_r_bf16;
 
     float *d_loss;
     int *d_recalls, *d_wipes;
@@ -1123,6 +1367,15 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
     linear_fwd_bf16_in(G.kn_a_bf16, G.off_kn_out[l], G.blk_kn_out[l], G.t3, N, KN_D, D);
     add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
 
+    // 2b. Cosmic Attention: M memory slots read & written by content (Cosmic V2, off when SLOTS_M = 0)
+    if (G.SLOTS_M > 0) {
+        int SM = G.SLOTS_M, SS = G.SLOTS_S, SP = G.SLOTS_P;
+        linear_fwd_bf16_in(G.h1_bf16, G.off_sl_in[l], G.blk_sl_in[l], G.sl_proj, N, D, SP);
+        cosmic_slots_fwd_kernel<<<B, 256, slots_smem_bytes(SM, SS)>>>(G.sl_proj, G.sl_r_bf16, NULL, G.sl_state, T, SM, SS);
+        linear_fwd_bf16_in(G.sl_r_bf16, G.off_sl_out[l], G.blk_sl_out[l], G.t3, N, SS, D);
+        add_inplace_kernel<<<((size_t)N * D + blk - 1) / blk, blk>>>(G.x_mid, G.t3, (size_t)N * D);
+    }
+
     // 3. SwiGLU Core (E=1 Dense OR E>1 Active-Brain Sparse MoE!)
     rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(
         G.x_mid, get_w_bf16(G.off_ln2_w[l], G.blk_ln2_w[l], (size_t)D, G.w_stage_bf16), G.h2_bf16, G.inv2, N, D);
@@ -1202,6 +1455,13 @@ extern "C" {
 
 EXPORT void cosmic_gpu_free(void) {
     if (G.cublas) { cublasDestroy(G.cublas); G.cublas = NULL; }
+    if (G.sl_proj)  { cudaFree(G.sl_proj);  G.sl_proj = NULL; }
+    if (G.sl_dproj) { cudaFree(G.sl_dproj); G.sl_dproj = NULL; }
+    if (G.sl_state) { cudaFree(G.sl_state); G.sl_state = NULL; }
+    if (G.sl_dstate){ cudaFree(G.sl_dstate);G.sl_dstate = NULL; }
+    if (G.sl_snap)  { cudaFree(G.sl_snap);  G.sl_snap = NULL; }
+    if (G.sl_cbuf)  { cudaFree(G.sl_cbuf);  G.sl_cbuf = NULL; }
+    if (G.sl_r_bf16){ cudaFree(G.sl_r_bf16);G.sl_r_bf16 = NULL; }
     if (G.params_bf16) { cudaFree(G.params_bf16); G.params_bf16 = NULL; }
     if (G.params_i8) { cudaFree(G.params_i8); G.params_i8 = NULL; }
     if (G.w_scale) { cudaFree(G.w_scale); G.w_scale = NULL; }
@@ -1262,6 +1522,8 @@ EXPORT uint64_t cosmic_gpu_init(
 
     G.V = V; G.B = B; G.T = T; G.L = L; G.D = D; G.F = F; G.KN_D = KN_D;
     G.E = E; G.TOP_K = TOP_K; G.step = 0;
+    G.SLOTS_M = g_slots_m; G.SLOTS_S = g_slots_s; G.SLOTS_P = 3 * g_slots_s + 1 + g_slots_m;
+    int SM = G.SLOTS_M, SS = G.SLOTS_S, SP = G.SLOTS_P;
     G.use_int8_w = use_int8_w ? 1 : 0;
     G.use_pinned_opt = use_pinned_opt ? 1 : 0;
     int N = B * T;
@@ -1278,6 +1540,10 @@ EXPORT uint64_t cosmic_gpu_init(
         REG_W(G.off_mem_out[l], G.blk_mem_out[l], (size_t)D * D);      active_p += (size_t)D * D;
         REG_W(G.off_kn_in[l],   G.blk_kn_in[l],   (size_t)D * KN_D);   active_p += (size_t)D * KN_D;
         REG_W(G.off_kn_out[l],  G.blk_kn_out[l],  (size_t)KN_D * D);   active_p += (size_t)KN_D * D;
+        if (SM > 0) {
+            REG_W(G.off_sl_in[l],  G.blk_sl_in[l],  (size_t)D * SP);  active_p += (size_t)D * SP;
+            REG_W(G.off_sl_out[l], G.blk_sl_out[l], (size_t)SS * D);  active_p += (size_t)SS * D;
+        }
         REG_W(G.off_ln2_w[l],   G.blk_ln2_w[l],   (size_t)D);          active_p += (size_t)D;
         if (E > 1) {
             REG_W(G.off_router[l], G.blk_router[l], (size_t)D * E);    active_p += (size_t)D * E;
@@ -1367,6 +1633,10 @@ EXPORT uint64_t cosmic_gpu_init(
         init_tensor(G.off_mem_out[l], G.blk_mem_out[l], (size_t)D * D,      0, rstd);
         init_tensor(G.off_kn_in[l],   G.blk_kn_in[l],   (size_t)D * KN_D,   0, std_base);
         init_tensor(G.off_kn_out[l],  G.blk_kn_out[l],  (size_t)KN_D * D,   0, rstd);
+        if (SM > 0) {
+            init_tensor(G.off_sl_in[l],  G.blk_sl_in[l],  (size_t)D * SP, 0, std_base);
+            init_tensor(G.off_sl_out[l], G.blk_sl_out[l], (size_t)SS * D, 0, rstd);
+        }
         init_tensor(G.off_ln2_w[l],   G.blk_ln2_w[l],   (size_t)D,          1, 1.0f);
         if (E > 1) init_tensor(G.off_router[l], G.blk_router[l], (size_t)D * E, 0, 0.01f);
         for (int e = 0; e < E; e++) {
@@ -1442,6 +1712,18 @@ EXPORT uint64_t cosmic_gpu_init(
         CUDA_CHECK(cudaMalloc(&G.moe_d_in,       (size_t)N * D * sizeof(float)));
     }
 
+    if (SM > 0) {
+        size_t MS2 = 2ULL * SM * SS;
+        int nch = (T + SLOT_CHUNK - 1) / SLOT_CHUNK;
+        CUDA_CHECK(cudaMalloc(&G.sl_proj,   (size_t)N * SP * sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&G.sl_dproj,  (size_t)N * SP * sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&G.sl_state,  (size_t)B * MS2 * sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&G.sl_dstate, (size_t)B * MS2 * sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&G.sl_snap,   (size_t)B * nch * MS2 * sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&G.sl_cbuf,   (size_t)B * SLOT_CHUNK * MS2 * sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&G.sl_r_bf16, (size_t)N * SS * sizeof(__nv_bfloat16)));
+    }
+
     CUDA_CHECK(cudaMalloc(&G.d_loss, sizeof(float)));
     CUDA_CHECK(cudaMalloc(&G.d_recalls, sizeof(int)));
     CUDA_CHECK(cudaMalloc(&G.d_wipes, sizeof(int)));
@@ -1489,6 +1771,108 @@ EXPORT void cosmic_gpu_causality_qa(float* out_past_diff, float* out_fut_diff) {
 // knowledge.rs lookup mode: 0 = induction (fixed, default for new models), 1 = legacy (pre-fix).
 EXPORT void cosmic_gpu_set_kn_legacy(int legacy) { g_kn_legacy = legacy ? 1 : 0; }
 EXPORT int cosmic_gpu_get_kn_legacy(void) { return g_kn_legacy; }
+
+// Cosmic Attention slot count M (0 = off, exact v0.7 model) and slot width S. Call BEFORE cosmic_gpu_init.
+EXPORT void cosmic_gpu_set_slots(int m, int s) {
+    g_slots_m = m > 0 ? m : 0;
+    g_slots_s = s > 0 ? s : 64;
+}
+
+// CPU reference of the Cosmic Attention forward (one sequence), used by the self-test.
+static void slots_ref_fwd(const double* proj, double* r, int T, int M, int S) {
+    int P = 3 * S + 1 + M;
+    double c = 1.0 / sqrt((double)S);
+    double* K = (double*)calloc((size_t)M * S, sizeof(double));
+    double* V = (double*)calloc((size_t)M * S, sizeof(double));
+    double* p = (double*)malloc(M * sizeof(double));
+    double* a = (double*)malloc(M * sizeof(double));
+    for (int t = 0; t < T; t++) {
+        const double* pt = proj + (size_t)t * P;
+        double mx = -1e300;
+        for (int i = 0; i < M; i++) { double s = 0; for (int k = 0; k < S; k++) s += pt[k] * K[(size_t)i * S + k]; p[i] = s * c; mx = fmax(mx, p[i]); }
+        double sum = 0; for (int i = 0; i < M; i++) { p[i] = exp(p[i] - mx); sum += p[i]; }
+        for (int i = 0; i < M; i++) p[i] /= sum;
+        for (int k = 0; k < S; k++) { double acc = 0; for (int i = 0; i < M; i++) acc += p[i] * V[(size_t)i * S + k]; r[(size_t)t * S + k] = acc; }
+        double g = 1.0 / (1.0 + exp(-pt[3 * S]));
+        mx = -1e300; for (int i = 0; i < M; i++) mx = fmax(mx, pt[3 * S + 1 + i]);
+        sum = 0; for (int i = 0; i < M; i++) { a[i] = exp(pt[3 * S + 1 + i] - mx); sum += a[i]; }
+        for (int i = 0; i < M; i++) a[i] = g * a[i] / sum;
+        for (int i = 0; i < M; i++) for (int k = 0; k < S; k++) {
+            size_t e = (size_t)i * S + k;
+            K[e] += a[i] * (pt[S + k] - K[e]);
+            V[e] += a[i] * (pt[2 * S + k] - V[e]);
+        }
+    }
+    free(K); free(V); free(p); free(a);
+}
+
+// Self-test of the Cosmic Attention CUDA kernels: forward vs the CPU reference, and backward vs
+// central finite differences of the CPU reference (loss = sum r * R for a fixed random R).
+// T spans several SLOT_CHUNKs plus a partial one, so the chunked replay is exercised.
+// Returns the number of failed checks (0 = pass).
+EXPORT int cosmic_gpu_slots_selftest(int M, int S, float* out_fwd_err, float* out_bwd_err) {
+    const int B = 2, T = 3 * SLOT_CHUNK + 11;
+    int P = 3 * S + 1 + M, nch = (T + SLOT_CHUNK - 1) / SLOT_CHUNK;
+    size_t N = (size_t)B * T, MS2 = 2ULL * M * S;
+    float* h_proj = (float*)malloc(N * P * sizeof(float));
+    float* h_R = (float*)malloc(N * S * sizeof(float));
+    for (size_t i = 0; i < N * P; i++) h_proj[i] = rand_normal(1.0f);
+    for (size_t i = 0; i < N * S; i++) h_R[i] = rand_normal(1.0f);
+    float *d_proj, *d_r, *d_R, *d_dproj, *d_state, *d_dstate, *d_snap, *d_cbuf;
+    CUDA_CHECK(cudaMalloc(&d_proj, N * P * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_dproj, N * P * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_r, N * S * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_R, N * S * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_state, B * MS2 * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_dstate, B * MS2 * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_snap, (size_t)B * nch * MS2 * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_cbuf, (size_t)B * SLOT_CHUNK * MS2 * sizeof(float)));
+    CUDA_CHECK(cudaMemcpy(d_proj, h_proj, N * P * sizeof(float), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_R, h_R, N * S * sizeof(float), cudaMemcpyHostToDevice));
+    cosmic_slots_fwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_proj, NULL, d_r, d_state, T, M, S);
+    cosmic_slots_bwd_kernel<<<B, 256, slots_smem_bytes(M, S)>>>(d_proj, d_R, d_dproj, d_state, d_dstate, d_snap, d_cbuf, T, M, S);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    float* h_r = (float*)malloc(N * S * sizeof(float));
+    float* h_dproj = (float*)malloc(N * P * sizeof(float));
+    CUDA_CHECK(cudaMemcpy(h_r, d_r, N * S * sizeof(float), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(h_dproj, d_dproj, N * P * sizeof(float), cudaMemcpyDeviceToHost));
+
+    int fails = 0;
+    double max_fwd = 0.0, max_bwd = 0.0;
+    double* dp = (double*)malloc((size_t)T * P * sizeof(double));
+    double* rr = (double*)malloc((size_t)T * S * sizeof(double));
+    for (int b = 0; b < B; b++) {
+        for (size_t i = 0; i < (size_t)T * P; i++) dp[i] = h_proj[(size_t)b * T * P + i];
+        slots_ref_fwd(dp, rr, T, M, S);
+        for (size_t i = 0; i < (size_t)T * S; i++) {
+            double e = fabs(rr[i] - h_r[(size_t)b * T * S + i]);
+            max_fwd = fmax(max_fwd, e);
+            if (e > 1e-3 * (1.0 + fabs(rr[i]))) fails++;
+        }
+        // finite differences on a spread of entries (every field of p: q, kw, vw, z, addr), early and late t
+        for (int trial = 0; trial < 48; trial++) {
+            int t = (trial * 37) % T, f = (trial * 53 + b * 7) % P;
+            size_t idx = (size_t)t * P + f;
+            double h = 1e-4, orig = dp[idx], lp = 0, lm = 0;
+            dp[idx] = orig + h; slots_ref_fwd(dp, rr, T, M, S);
+            for (size_t i = 0; i < (size_t)T * S; i++) lp += rr[i] * h_R[(size_t)b * T * S + i];
+            dp[idx] = orig - h; slots_ref_fwd(dp, rr, T, M, S);
+            for (size_t i = 0; i < (size_t)T * S; i++) lm += rr[i] * h_R[(size_t)b * T * S + i];
+            dp[idx] = orig;
+            double num = (lp - lm) / (2 * h);
+            double ana = h_dproj[(size_t)b * T * P + idx];
+            double e = fabs(num - ana);
+            max_bwd = fmax(max_bwd, e / (1.0 + fabs(num)));
+            if (e > 2e-3 * (1.0 + fabs(num))) fails++;
+        }
+    }
+    *out_fwd_err = (float)max_fwd;
+    *out_bwd_err = (float)max_bwd;
+    free(dp); free(rr); free(h_proj); free(h_R); free(h_r); free(h_dproj);
+    cudaFree(d_proj); cudaFree(d_dproj); cudaFree(d_r); cudaFree(d_R);
+    cudaFree(d_state); cudaFree(d_dstate); cudaFree(d_snap); cudaFree(d_cbuf);
+    return fails;
+}
 
 // Known-answer test of the knowledge.rs CUDA kernels against a plain CPU reference.
 // Runs the real forward and backward kernels on a repeat-heavy random sequence (4 warps per
@@ -1724,6 +2108,17 @@ EXPORT float cosmic_gpu_train_micro_step(
         linear_bwd_bf16in_and_step(G.t2, G.h1_bf16, G.off_kn_in[l], G.blk_kn_in[l],
             G.t4, N, D, KN_D, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
 
+        // Cosmic Attention backward (slot replay from chunk snapshots)
+        if (G.SLOTS_M > 0) {
+            int SM = G.SLOTS_M, SS = G.SLOTS_S, SP = G.SLOTS_P;
+            linear_bwd_bf16in_and_step(G.dx, G.sl_r_bf16, G.off_sl_out[l], G.blk_sl_out[l],
+                G.t1, N, SS, D, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
+            cosmic_slots_bwd_kernel<<<B, 256, slots_smem_bytes(SM, SS)>>>(
+                G.sl_proj, G.t1, G.sl_dproj, G.sl_state, G.sl_dstate, G.sl_snap, G.sl_cbuf, T, SM, SS);
+            linear_bwd_bf16in_and_step(G.sl_dproj, G.h1_bf16, G.off_sl_in[l], G.blk_sl_in[l],
+                G.t4, N, D, SP, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
+        }
+
         // Fused Scoped Attention + 2D Grid + WIPE backward (single D -> 2D GEMM!)
         linear_bwd_bf16in_and_step(G.dx, G.m_a_bf16, G.off_mem_out[l], G.blk_mem_out[l],
             G.t3, N, D, D, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
@@ -1870,8 +2265,13 @@ EXPORT int cosmic_gpu_save_ckpt(const char* path) {
     // Magic encodes weight format AND knowledge.rs lookup mode:
     //   "CSM6"/"CSM7" = BF16 / INT8-SR weights, legacy lookup (all checkpoints before the fix)
     //   "CSK6"/"CSK7" = BF16 / INT8-SR weights, induction lookup
+    //   "CSV2"/"CSV3" = Cosmic V2 (Cosmic Attention slots on), BF16 / INT8-SR weights, induction lookup
     uint32_t magic = g_kn_legacy ? (G.use_int8_w ? 0x43534D37u : 0x43534D36u)
                                  : (G.use_int8_w ? 0x43534B37u : 0x43534B36u);
+    if (G.SLOTS_M > 0) {
+        if (g_kn_legacy) { fclose(fp); return -4; }
+        magic = G.use_int8_w ? 0x43535633u : 0x43535632u;
+    }
     uint32_t hdr[12] = {
         magic,
         (uint32_t)G.V, (uint32_t)G.L, (uint32_t)G.D, (uint32_t)G.F, (uint32_t)G.KN_D,
@@ -1908,7 +2308,10 @@ EXPORT int cosmic_gpu_load_ckpt(const char* path) {
     if (fread(hdr, sizeof(uint32_t), 12, fp) != 12) { fclose(fp); return -2; }
     uint32_t legacy_magic = G.use_int8_w ? 0x43534D37u : 0x43534D36u;
     uint32_t fixed_magic  = G.use_int8_w ? 0x43534B37u : 0x43534B36u;
+    if (G.SLOTS_M > 0) { legacy_magic = 0xFFFFFFFFu; fixed_magic = G.use_int8_w ? 0x43535633u : 0x43535632u; }
+    size_t file_params = (size_t)hdr[9] | ((size_t)hdr[10] << 32);
     if ((hdr[0] != legacy_magic && hdr[0] != fixed_magic) || (int)hdr[1] != G.V || (int)hdr[2] != G.L ||
+        file_params != G.num_params || (size_t)hdr[11] != G.num_blocks ||
         (int)hdr[3] != G.D || (int)hdr[4] != G.F || (int)hdr[5] != G.KN_D ||
         (int)hdr[6] != G.E || (int)hdr[7] != G.TOP_K) {
         fclose(fp);
@@ -1956,6 +2359,7 @@ static inline uint16_t f32_to_bf16_bits(float f) {
 }
 
 EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rmse, double* out_mb) {
+    if (G.SLOTS_M > 0) return -9; // codebook format does not record Cosmic Attention slots yet
     if (bits != 4 && bits != 2) bits = 4;
     int K = (bits == 4) ? 16 : 4;
     FILE* fp = fopen(path, "wb");
@@ -2082,6 +2486,7 @@ EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rm
 }
 
 EXPORT int cosmic_gpu_load_codebook(const char* path) {
+    if (G.SLOTS_M > 0) return -9;
     FILE* fp = fopen(path, "rb");
     if (!fp) return -1;
     uint32_t hdr[12];

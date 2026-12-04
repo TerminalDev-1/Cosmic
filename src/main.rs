@@ -86,6 +86,17 @@ static BATCH_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 // --eval-examples N: how many val examples the initial / final / 4-bit evals score in --aligned mode
 // (0 = the whole val set). Default 256. Running evals during training score a fixed 24-example subset.
 static EVAL_EXAMPLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(256);
+// --slots M / --slot-dim S: Cosmic Attention (Cosmic V2) memory slots per layer. 0 = off (exact v0.7 model).
+static SLOTS_M: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SLOTS_S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(64);
+
+#[cfg(feature = "gpu")]
+fn apply_slots() -> (usize, usize) {
+    let m = SLOTS_M.load(std::sync::atomic::Ordering::Relaxed);
+    let s = SLOTS_S.load(std::sync::atomic::Ordering::Relaxed);
+    unsafe { gpu_ffi::cosmic_gpu_set_slots(m as i32, s as i32); }
+    (m, s)
+}
 
 #[cfg(feature = "gpu")]
 #[allow(clippy::too_many_arguments)]
@@ -178,6 +189,10 @@ fn run_gpu_mode(
     let mut vram_mb = 0.0f64;
     let mut opt_mb = 0.0f64;
     let mut active_params = 0u64;
+    let (slots_m, slots_s) = apply_slots();
+    if slots_m > 0 {
+        println!("  Cosmic Attention: {} memory slots x {} per layer (read & written by content, zero token-to-token attention)", slots_m, slots_s);
+    }
     let n_params = unsafe {
         gpu_ffi::cosmic_gpu_init(
             vocab_size as i32, b as i32, t as i32,
@@ -571,6 +586,17 @@ fn run_knowledge_selftest() {
         );
         assert!(fails == 0, "knowledge.rs kernel self-test FAILED ({})", name);
     }
+    let m = SLOTS_M.load(std::sync::atomic::Ordering::Relaxed);
+    if m > 0 {
+        let s = SLOTS_S.load(std::sync::atomic::Ordering::Relaxed);
+        let (mut fe, mut be) = (0.0f32, 0.0f32);
+        let fails = unsafe { gpu_ffi::cosmic_gpu_slots_selftest(m as i32, s as i32, &mut fe, &mut be) };
+        println!(
+            "  [{}] COSMIC ATTENTION   | M={} S={} | max fwd err={:.2e} | max rel grad err (vs finite diff)={:.2e} | failed checks={}",
+            if fails == 0 { "PASS" } else { "FAIL" }, m, s, fe, be, fails
+        );
+        assert!(fails == 0, "Cosmic Attention kernel self-test FAILED");
+    }
     let _ = std::io::stdout().flush();
 }
 
@@ -632,6 +658,7 @@ fn run_needle_mode(budget_sec: f64, kn_legacy: bool) {
     println!("  {} needles/seq buried 3,500+ tokens back | T={} | B={} | L={} D={} F={} KN_D={} | budget={:.0}s", NEEDLES, t, b, l, d, f, kn_d, budget_sec);
     println!("=============================================================================");
     let (mut vram, mut opt_mb, mut active) = (0.0f64, 0.0f64, 0u64);
+    apply_slots();
     let params = unsafe {
         gpu_ffi::cosmic_gpu_init(V as i32, b as i32, t as i32, l as i32, d as i32, f as i32, kn_d as i32,
             1, 1, 0, 0, &mut vram, &mut opt_mb, &mut active)
@@ -739,6 +766,12 @@ fn main() {
             i += 2;
         } else if args[i] == "--seq" && i + 1 < args.len() {
             SEQ_OVERRIDE.store(args[i + 1].parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
+        } else if args[i] == "--slots" && i + 1 < args.len() {
+            SLOTS_M.store(args[i + 1].parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
+        } else if args[i] == "--slot-dim" && i + 1 < args.len() {
+            SLOTS_S.store(args[i + 1].parse().unwrap_or(64), std::sync::atomic::Ordering::Relaxed);
             i += 2;
         } else if args[i] == "--eval-examples" && i + 1 < args.len() {
             EVAL_EXAMPLES.store(args[i + 1].parse().unwrap_or(256), std::sync::atomic::Ordering::Relaxed);

@@ -59,6 +59,10 @@ extern "C" {
         out_bwd_err: *mut f32,
         out_hits: *mut i32,
     ) -> i32;
+    /// Cosmic Attention (Cosmic V2) slots: M per layer (0 = off), width S. Call before cosmic_gpu_init.
+    pub fn cosmic_gpu_set_slots(m: i32, s: i32);
+    /// Self-test of the Cosmic Attention kernels (CPU reference + finite differences); returns failed checks.
+    pub fn cosmic_gpu_slots_selftest(m: i32, s: i32, out_fwd_err: *mut f32, out_bwd_err: *mut f32) -> i32;
     /// Greedy argmax exact-match accuracy over unmasked targets of one batch.
     pub fn cosmic_gpu_eval_accuracy(
         h_idx: *const u16,
