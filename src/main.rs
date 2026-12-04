@@ -76,6 +76,12 @@ fn fill_sft_slot(ex: &(usize, Vec<u16>), t: usize, idx_slot: &mut [u16], tgt_slo
     }
 }
 
+// --seq / --batch overrides (0 = use the preset). Same tokens per step with B*T held constant,
+// e.g. --batch 2 --seq 1024 on the 4B lets whole Three.js modules fit in one aligned window.
+const PROMPT_SEP: &str = "<<<COSMIC_PROMPT>>>";
+static SEQ_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static BATCH_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[cfg(feature = "gpu")]
 #[allow(clippy::too_many_arguments)]
 fn run_gpu_mode(
@@ -109,7 +115,7 @@ fn run_gpu_mode(
     kn_upgrade_flag: bool,
 ) {
     // Full 18-rung Cosmic Scaling Ladder: 1M -> 4B (all Tensor-Core-aligned multiples of 64!)
-    let (l, d, f_base, kn_d, b, t, base_max_lr, base_min_lr) = match preset {
+    let (l, d, f_base, kn_d, b_preset, t_preset, base_max_lr, base_min_lr) = match preset {
         "1m"   => ( 4usize,  128usize,  448usize,  64usize, 32usize, 1024usize, 3.0e-3f32, 1.0e-4f32),
         "5m"   => ( 5usize,  256usize,  960usize,  64usize, 24usize, 1024usize, 2.2e-3f32, 8.0e-5f32),
         "10m"  => ( 5usize,  384usize, 1408usize,  96usize, 16usize, 1024usize, 1.8e-3f32, 6.0e-5f32),
@@ -134,6 +140,8 @@ fn run_gpu_mode(
         ),
     };
     // For --preset 4b, default to 24E/Top-2 (~4.13B total, ~499M active) + Block-64 INT8 weights + Pinned-RAM Opt!
+    let b = match BATCH_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => b_preset, v => v };
+    let t = match SEQ_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => t_preset, v => v };
     let e = if preset == "4b" && num_experts <= 1 { 24 } else { num_experts.max(1) };
     let k = if e > 1 { top_k.clamp(1, e) } else { 1 };
     let use_int8_w = use_int8_w_flag || preset == "4b";
@@ -209,7 +217,13 @@ fn run_gpu_mode(
 
     if infer_only {
         println!("\n=== Live Inference Mode [{} | {}] ===", preset.to_uppercase(), moe_tag);
-        let prompts: Vec<String> = if !custom_prompt.is_empty() {
+        // --prompts-file: prompts separated by `<<<COSMIC_PROMPT>>>` lines; each sample is printed
+        // between `<<<COSMIC_SAMPLE i>>>` / `<<<COSMIC_END>>>` markers so scripts can parse them.
+        let batch_file = custom_prompt.contains(PROMPT_SEP);
+        let prompts: Vec<String> = if batch_file {
+            custom_prompt.split(PROMPT_SEP).map(|p| p.trim_start_matches(['\r', '\n']).to_string())
+                .filter(|p| !p.trim().is_empty()).collect()
+        } else if !custom_prompt.is_empty() {
             vec![custom_prompt.replace("\\n", "\n")]
         } else {
             vec![
@@ -232,13 +246,13 @@ fn run_gpu_mode(
             // Generate in short chunks and stop as soon as `<|eot|>` appears (it is
             // multi-token under BPE, so the CUDA sampler can't detect it itself).
             const CHUNK: usize = 32;
-            const CTX: usize = 511; // sampler keeps at most T-1 prompt tokens
+            let ctx_max = t - 1; // sampler keeps at most T-1 prompt tokens
             let mut seq: Vec<u16> = p_ids.clone();
             let mut generated = 0usize;
             let mut chunk_idx = 0u64;
             while generated < max_new {
                 let n = CHUNK.min(max_new - generated);
-                let start = seq.len().saturating_sub(CTX);
+                let start = seq.len().saturating_sub(ctx_max);
                 let ctx = &seq[start..];
                 let mut out_buf = vec![0u16; ctx.len() + n + 4];
                 unsafe {
@@ -261,7 +275,12 @@ fn run_gpu_mode(
             } else {
                 &txt
             };
-            println!("\n[Sample {}]\n{}", i + 1, clean_txt);
+            if batch_file {
+                println!("\n<<<COSMIC_SAMPLE {}>>>\n{}\n<<<COSMIC_END>>>", i, clean_txt);
+                let _ = std::io::stdout().flush();
+            } else {
+                println!("\n[Sample {}]\n{}", i + 1, clean_txt);
+            }
         }
         unsafe { gpu_ffi::cosmic_gpu_free(); }
         return;
@@ -681,6 +700,12 @@ fn main() {
         } else if args[i] == "--vocab" && i + 1 < args.len() {
             bpe_vocab = args[i + 1].parse().unwrap_or(6144);
             i += 2;
+        } else if args[i] == "--seq" && i + 1 < args.len() {
+            SEQ_OVERRIDE.store(args[i + 1].parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
+        } else if args[i] == "--batch" && i + 1 < args.len() {
+            BATCH_OVERRIDE.store(args[i + 1].parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
         } else if args[i] == "--accum" && i + 1 < args.len() {
             accum_steps = args[i + 1].parse().unwrap_or(1);
             i += 2;
@@ -706,6 +731,10 @@ fn main() {
         } else if args[i] == "--save-prefix" && i + 1 < args.len() {
             save_prefix = args[i + 1].clone();
             i += 2;
+        } else if args[i] == "--prompts-file" && i + 1 < args.len() {
+            custom_prompt = fs::read_to_string(&args[i + 1]).expect("Failed to read --prompts-file");
+            if !custom_prompt.contains(PROMPT_SEP) { custom_prompt = format!("{}\n{}", PROMPT_SEP, custom_prompt); }
+            i += 2;
         } else if args[i] == "--prompt" && i + 1 < args.len() {
             custom_prompt = args[i + 1].clone();
             i += 2;
@@ -716,6 +745,19 @@ fn main() {
             pos.push(args[i].as_str());
             i += 1;
         }
+    }
+
+    // `--bpe-dump <tokenizer.cbpe> <file>`: print the exact token count and ids (one per line)
+    // so external tools (tools/cosmic_bpe.py) can be checked token-for-token against Rust.
+    if let Some(p) = args.iter().position(|a| a == "--bpe-dump") {
+        let tok = BpeTokenizer::load(&args[p + 1]).expect("Failed to load tokenizer");
+        let text = fs::read(&args[p + 2]).expect("Failed to read file");
+        let ids = tok.encode(&text);
+        println!("{}", ids.len());
+        let mut out = String::with_capacity(ids.len() * 5);
+        for id in &ids { out.push_str(&id.to_string()); out.push('\n'); }
+        print!("{}", out);
+        return;
     }
 
     if needle_flag {
@@ -768,9 +810,10 @@ fn main() {
         #[cfg(feature = "gpu")]
         if gpu_flag {
             let (sft_tr, sft_va) = if sft_flag {
-                let s_tr = parse_sft_examples(&train_text, &bpe_tok, 512);
+                let sft_seq = match SEQ_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => 512, v => v };
+                let s_tr = parse_sft_examples(&train_text, &bpe_tok, sft_seq);
                 let s_va = if let Some(ref vt) = val_text_opt {
-                    parse_sft_examples(vt, &bpe_tok, 512)
+                    parse_sft_examples(vt, &bpe_tok, sft_seq)
                 } else {
                     Vec::new()
                 };

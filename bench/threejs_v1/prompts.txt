@@ -1,0 +1,162 @@
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: For my little Three.js project I want a glowing amber pill rotating in place. Can you write the function?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts 10 white unlit pills placed around a circle that spin around the y-axis into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts a 5 by 5 grid of matte donuts with color #5e8ff2 bouncing like a ball into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts a see-through glass yellow dodecahedron that bounces into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts eight flat matte blue pyramids spread out at random positions bobbing up and down into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: twelve lacquered silver pills arranged in a circle that spin around the y-axis.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: a 5 by 4 grid of cel-shaded rose pyramids hovering and gently bobbing.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: ten matte gold columns scattered randomly on the ground with a breathing scale animation.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: 9 cobalt neon balls in a 3x3 grid doing a wave animation.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: a charcoal octahedron circling the origin.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts 5 maroon transparent glass cylinders lined up along the x-axis with a breathing scale animation into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with 15 shiny metal brown balls in a 5x3 grid moving in a wave, with a graphite background and a beige point light.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with a gray transparent glass knot that floats up and down, with responsive window resizing and a soft cream background.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: I'm making a Three.js demo page. Write the entire module: a solid lavender cylinder that grows and shrinks, with shadows on the floor and a near-black background.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with three boxes side by side in a line with a color-cycling animation, with shadows on the floor, a dramatic spotlight from above and a light blue background.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with an amber chrome-like dodecahedron that bounces, with a charcoal background and proper handling of window resize.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: I'm making a Three.js demo page. Write the entire module: a glass torus with color #f081b6 bouncing like a ball, with responsive window resizing, some distance fog and a rose point light.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with a glass blue torus knot bobbing up and down, with some distance fog and shadow casting.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write a self-contained Three.js script with a lacquered rose pillar with a breathing scale animation, with proper handling of window resize, crimson colored lighting from a point light, OrbitControls and a light blue background.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts a lamp post that emits neon green light into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: a tree made from a cylinder trunk and a cone.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Please write me a Three.js helper function. What I want: 4 violet octahedrons in a row that change to emerald when I click them.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts 5 charcoal torus knots in a row that turn silver when clicked into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts 5000 neon green particles into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts a 24 by 24 voxel terrain made of boxes, colored from teal at the bottom to yellow at the peaks into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: For my little Three.js project I want keyboard movement for a cyan capsule. Can you write the function?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts 4 colored point lights (teal, orange, coral, silver) circling the scene into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: Three.js question: I'd like a function that puts a three-point lighting rig (key, fill and a cyan rim light) into my scene.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: I have this Three.js code:
+```javascript
+import * as THREE from 'three';
+
+export function createCone(scene) {
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.5, 1.8, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+  );
+  cone.position.y = 1.13;
+  scene.add(cone);
+
+  return {
+    cone,
+    update(t) {
+      cone.rotation.x = t * 1.8;
+      cone.rotation.y = t * 1.26;
+    },
+  };
+}
+```
+Can you have it bounces?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>
+User: I have this Three.js code:
+```javascript
+import * as THREE from 'three';
+
+export function createPyramid(scene) {
+  const pyramid = new THREE.Mesh(
+    new THREE.ConeGeometry(0.8, 1.6, 4),
+    new THREE.MeshPhysicalMaterial({ color: 0x14b8a6, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })
+  );
+  pyramid.position.y = 1.29;
+  pyramid.castShadow = true;
+  scene.add(pyramid);
+
+  return {
+    pyramid,
+    update(t) {
+      pyramid.position.y = 1.29 + Math.sin(t * 1.7) * 0.27;
+    },
+  };
+}
+```
+Please change the color to lime.
+Assistant: <think>

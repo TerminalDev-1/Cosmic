@@ -1794,8 +1794,14 @@ EXPORT void cosmic_gpu_sample(const uint16_t* prompt, int prompt_len, uint16_t* 
         int ctx_len = (cur_len < T) ? cur_len : T;
         int start = cur_len - ctx_len;
         memcpy(h_idx, out_buf + start, (size_t)ctx_len * sizeof(uint16_t));
-        CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx, (size_t)T * sizeof(uint16_t), cudaMemcpyHostToDevice));
-        forward_pass(1, T, G.d_idx, 0, 0);
+        // Run only the tokens that exist (rounded up to 64 for Tensor-Core-friendly shapes)
+        // instead of the full T window: the model is causal (past_diff = 0), so the logits at
+        // position ctx_len-1 are identical, and short contexts become up to T/64x cheaper.
+        int Tc = ((ctx_len + 63) / 64) * 64;
+        if (Tc > T) Tc = T;
+        if (ctx_len < Tc) memset(h_idx + ctx_len, 0, (size_t)(Tc - ctx_len) * sizeof(uint16_t));
+        CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx, (size_t)Tc * sizeof(uint16_t), cudaMemcpyHostToDevice));
+        forward_pass(1, Tc, G.d_idx, 0, 0);
         CUDA_CHECK(cudaMemcpy(h_log, G.logits + (size_t)(ctx_len - 1) * V, (size_t)V * sizeof(float), cudaMemcpyDeviceToHost));
 
         // Mask reserved @ meta-tokens (0..7) during plain-text sampling
