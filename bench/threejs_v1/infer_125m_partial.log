@@ -1,0 +1,289 @@
+BPE Corpus: ..\data\cosmic_omni_v4_train.txt | train=29.11M toks (2.01 chars/tok) | val=1.20M toks | vocab=6144 | prep=0.45s
+=============================================================================
+COSMIC v0.7 [4B | Sparse MoE 24E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (2.01 chars/tok) | Block-64 INT8-SR Weights (1.03 B/p) | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=1.7e-4->5.8e-6)
+  Shape: L=20 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+Total Params: 4132721664 (4132.72M) | Active/Tok: 499.41M | Cosmic Opt v4: 4187.60 MB (1.06 B/p) | VRAM: 5666.5 MB (5.53 GB)
+  [RESUMED] Loaded checkpoint cosmic_v07_4b_omni_125m.ccosmic @ step=927
+  knowledge.rs lookup: LEGACY (state at the previous occurrence; pre-fix checkpoints. Pass --kn-upgrade to switch)
+
+=== Live Inference Mode [4B | Sparse MoE 24E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Create a glowing neon green (0x22c55e) central sphere of radius 1.2 at y=2.2 with a matching PointLight.
+Create a smaller amber (0xfbbf24) moon of radius 0.31 and update its x/z each frame using cos/sin at orbit radius 3.2 and speed 1.8 and speed 1.
+</think>
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+Use a dictionary `seen` mapping each value to its index. For each `(i, num)`, check if `target - num` is already in `seen`.
+</think>
+```python
+def two_sum(nums: list[int], target: int) -> tuple[int, int] | None:
+    seen: dict[int, int] = {}
+    for i, num in enumerate(nums):
+        need = target - num
+        if need in seen:
+            return (seen[need], i)
+        seen[num] = i
+    return None
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+Create a glowing gold (0xf59e0b) central sphere of radius 1.4 at y=2.4 with a matching PointLight.
+Create a smaller amber (0xfbbf24) moon of radiusing and update its x/z each frame using cos/sin at orbit radius 3.2 and speed 1.3.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addOrbitingMoon(scene) {
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(1.4, 32, 32),
+    new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+      metalness: 0.5,
+    })
+  );
+  ring.position.y = 2.4;
+  scene.add(ring);
+
+  const glowLight = new THREE.PointLight(0xfbbf24, 3.0, 14);
+  glowLight.position.copy(ring.position);
+  scene.add(glowLight);
+
+  return { ring, glowLight };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: For my little Three.js project I want a glowing amber pill rotating in place. Can you write the function?
+Assistant: <think>
+<think>
+llocate a Float32Array of length 1000 * 3, fill random (x, y, z) positions in [-40.0, 40.0], attach it as a BufferAttribute on BufferGeometry, and render with THREE.Points and PointsMaterial in crimson (0xef4444).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createParticleCloud(scene, count = 2000, spread = 80) {
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count * 3; i++) {
+    positions[i] = (Math.random() - 0.5) * spread;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    color: 0xff6b4a,
+    size: 0.12,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const points = new THREE.Points(geo, mat);
+  scene.add(points);
+  return points;
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Three.js question: I'd like a function that puts 10 white unlit pills placed around a circle that spin around the y-axis into my scene.
+Assistant: <think>
+Allocate a Float32Array of length 2, then 3 * 3, z) positions in [-15.0, 15.0], attach it as a BufferAttribute on BufferGeometry, and render with THREE.Points and PointsMaterial in crimson (0xef4444).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createParticleCloud(scene, count = 2000, spread = 30) {
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count * 3; i++) {
+    positions[i] = (Math.random() - 0.5) * spread;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    color: 0xef4444,
+    size: 0.14,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const points = new THREE.Points(geo, mat);
+  scene.add(points);
+  return points;
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Three.js question: I'd like a function that puts a 5 by 5 grid of matte donuts with color #5e8ff2 bouncing like a ball into my scene.
+Assistant: <think>
+Create a glowing gold (0xf59e0b) central sphere of radius 1.3 at y=2.2, hang a thin rod and a new THREE.SphereGeometry(1.1, 32, 32), position it above a shadow-receiving floor, rotate sphere each frame, and handle window resize.
+</think>
+```javascript
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f19);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(3.5, 2.8, 5.0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(20, 20),
+  new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const cone = new THREE.Mesh(
+  new THREE.ConeGeometry(1.0, 2.4, 32),
+  new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.3, roughness: 0.25 })
+);
+sphere.position.y = 1.4;
+sphere.castShadow = true;
+scene.add(sphere);
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 6>>>
+User: Three.js question: I'd like a function that puts a see-through glass yellow dodecahedron that bounces into my scene.
+Assistant: <think>
+Use `zip(*matrix)` to group elements column-by-column and convert each tuple back to a list.
+</think>
+```python
+def transpose(matrix: list[list[int]]) -> list[list[int]]:
+    return [list(col) for col in zip(*matrix)]
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 7>>>
+User: Three.js question: I'd like a function that puts eight flat matte blue pyramids spread out at random positions bobbing up and down into my scene.
+Assistant: <think>
+Use the built-in `structuredClone(obj)` for a clean deep copy.
+</think>
+```python
+def is_palindrome(s: str) -> bool:
+    cleaned = ''.join(ch.lower() for ch in s if ch.isalnum())
+    return cleaned == cleaned[::-1]
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 8>>>
+User: Please write me a Three.js helper function. What I want: twelve lacquered silver pills arranged in a circle that spin around the y-axis.
+Assistant: <think>
+Allocate a Float32Array of length 2, then 500 * 3, z) positions in [-40.0, 40.0], attach it as a BufferAttribute on BufferGeometry, and render with THREE.Points and PointsMaterial in cobalt (0x2563eb).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createParticleCloud(scene, count = 2000, spread = 30) {
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count * 3; i++) {
+    positions[i] = (Math.random() - 0.5) * spread;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    color: 0x10b981,
+    size: 0.13,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const points = new THREE.Points(geo, mat);
+  scene.add(points);
+  return points;
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 9>>>
+User: Please write me a Three.js helper function. What I want: a 5 by 4 grid of cel-shaded rose pyramids hovering and gently bobbing.
+Assistant: <think>
+Pa `THREE.Group` and the origin, place the orbiting sphere at `x = orbitRadius`, and rotate `pivot.rotation.y += speed * dt` each frame.
+</think>
+```javascript
+import * as THREE from 'three';
+
+function createOrbitingSphere(scene) {
+  const pivot = new THREE.Group();
+  scene.add(pivot);
+
+  const orbiter = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5, 32, 32),
+    new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.3, metalness: 0.4 })
+  );
+  orbiter.position.set(4.0, 1.5, 0);
+  orbiter.castShadow = true;
+  pivot.add(orbiter);
+
+  return (dt) => {
+    pivot.rotation.y += 1.0 * dt;
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 10>>>
+User: Please write me a Three.js helper function. What I want: ten matte gold columns scattered randomly on the ground with a breathing scale animation.
+Assistant: <think>
+Create a glowing gold (0xf59e0b) central sphere of radius 1.2 at y=2.2 with a matching PointLight.
+Create a smaller lime (0x84cc16) moon of radius 0.3 and update its x/z each frame using cos/sin at orbit radius 3.2 and speed 1.3.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addBouncingOrb(scene) {
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(1.4, 32, 32),
+    new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+      metalness: 0.5,
+    })
+  );
+  ring.position.y = 2.4;
+  scene.add(ring);
+
+  const glowLight = new THREE.PointLight(0xfbbf24, 3.0, 14);
+  glowLight.position.copy(ring.position);
+  scene.add(glowLight);
+
+  return { ring, glowLight };
+}
+```
+
+<<<COSMIC_END>>>
