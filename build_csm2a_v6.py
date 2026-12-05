@@ -5,9 +5,9 @@ Copyright (c) 2026 Talmeez Ahmad (Apache-2.0)
 Talmeez's brief: more prompts passed (goal 10/10 code and 10/10 passes on the fast benchmark), shaded and more
 creative Three.js instead of flat scenes. Run 5 passed 2/10: rare kinds still grabbed the wrong template, HTML pages
 named the asked colour in <think> but wrote another in the code, and the scenes looked plain. So (tools/gen_csm2a_v6.py,
-threejs_synth.STYLE = "polished"):
+threejs_synth.STYLE = "shaded"):
   * Three.js, ~59% of tokens, all with attribute markers for `--attr-weight`:
-      - new harness-verified examples (rare kinds oversampled, many phrasings), polished look,
+      - new harness-verified examples (rare kinds oversampled, many phrasings), shaded look (outlines on unlit shapes, tuned highlights, rim light),
       - kind-contrast groups: the same sentence frame filled with 3 different kinds of object,
       - module + HTML page format pairs, animation-heavy minimal pairs, requirement drills.
   * Replay, ~41%: Python, English, csm2a_v5 Three.js (with its markers) and csm2a_v1 general examples.

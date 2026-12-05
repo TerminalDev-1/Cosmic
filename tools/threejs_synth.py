@@ -168,12 +168,18 @@ MATERIALS = {
 
 def mat_code(rng, key, color):
     c = hx(color)
+    if key == "standard" and STYLE == "shaded":
+        return f"MeshStandardMaterial({{ color: {c}, roughness: {num(rng.choice([0.25, 0.3, 0.35]))}, metalness: {num(rng.choice([0.15, 0.2, 0.3]))} }})"
     if key == "standard":
         return f"MeshStandardMaterial({{ color: {c}, roughness: {num(rng.choice([0.3, 0.4, 0.5, 0.6]))}, metalness: {num(rng.choice([0.0, 0.1, 0.2]))} }})"
+    if key == "metal" and STYLE == "shaded":
+        return f"MeshStandardMaterial({{ color: {c}, roughness: {num(rng.choice([0.25, 0.3, 0.35]))}, metalness: 0.6 }})"
     if key == "metal":
         return f"MeshStandardMaterial({{ color: {c}, roughness: {num(rng.choice([0.15, 0.2, 0.3]))}, metalness: {'0.8' if STYLE == 'polished' else '1'} }})"
     if key == "matte":
         return f"MeshLambertMaterial({{ color: {c} }})"
+    if key == "glossy" and STYLE == "shaded":
+        return f"MeshPhongMaterial({{ color: {c}, shininess: {rng.choice([100, 120, 150])} }})"
     if key == "glossy":
         return f"MeshPhongMaterial({{ color: {c}, shininess: {rng.choice([60, 80, 100])} }})"
     if key == "clearcoat":
@@ -192,7 +198,7 @@ def mat_code(rng, key, color):
 
 
 def mat_note(key):
-    return {"standard": "MeshStandardMaterial", "metal": "metallic -> MeshStandardMaterial metalness " + ("0.8" if STYLE == "polished" else "1"),
+    return {"standard": "MeshStandardMaterial", "metal": "metallic -> MeshStandardMaterial metalness " + {"polished": "0.8", "shaded": "0.6"}.get(STYLE, "1"),
             "matte": "matte -> MeshLambertMaterial", "glossy": "glossy -> MeshPhongMaterial",
             "clearcoat": "car paint -> MeshPhysicalMaterial clearcoat", "glass": "glass -> MeshPhysicalMaterial transmission 1",
             "toon": "cartoon -> MeshToonMaterial", "unlit": "unlit -> MeshBasicMaterial",
@@ -279,7 +285,7 @@ def make_group_spec(rng, allow_holdout=False, only_holdout=False, single=None, l
         n = rows * cols
     return dict(shape=shape, anim=anim, layout=lay, mat=mat, color=color, n=n, rows=rows, cols=cols,
                 hover=(anim in ("none", "spin") and lay in ("single", "row", "circle") and rng.random() < 0.3),
-                cast=(rng.random() < 0.7) or STYLE == "polished", shared=True)
+                cast=(rng.random() < 0.7) or STYLE in POLISHED_STYLES, shared=True)
 
 
 def group_code(rng, g):
@@ -330,6 +336,8 @@ def group_code(rng, g):
     setup, update = [], []
     cast = g["cast"]
     percolor = anim == "colorcycle"
+    edges = STYLE == "shaded" and g["mat"] == "unlit" and sh["key"] in EDGE_SHAPES
+    edge_col = "0x1e293b" if percolor else dark_hex(color)
     if lay == "single":
         setup += [f"const {v} = new THREE.Mesh(", f"  new THREE.{sh['ctor']},", f"  new THREE.{mcode}", ");"]
         if anim == "orbit":
@@ -340,6 +348,9 @@ def group_code(rng, g):
         else:
             setup.append(f"{v}.position.y = {num(y)};")
             lay_desc = "single mesh at the origin"
+        if edges:
+            setup += [f"{v}.add(new THREE.LineSegments(", f"  new THREE.EdgesGeometry({v}.geometry, 15),",
+                      f"  new THREE.LineBasicMaterial({{ color: {edge_col} }})", "));"]
         if cast:
             setup.append(f"{v}.castShadow = true;")
         setup.append(f"scene.add({v});")
@@ -350,6 +361,9 @@ def group_code(rng, g):
         setup.append(f"const geometry = new THREE.{sh['ctor']};")
         if not percolor:
             setup.append(f"const material = new THREE.{mcode};")
+        if edges:
+            setup += ["const edgeGeometry = new THREE.EdgesGeometry(geometry, 15);",
+                      f"const edgeMaterial = new THREE.LineBasicMaterial({{ color: {edge_col} }});"]
         mat_expr = f"new THREE.{mcode}" if percolor else "material"
         container = "scene"
         if anim == "orbit":
@@ -378,6 +392,8 @@ def group_code(rng, g):
             sp = round(max(sh["radius"] * 2.2, 0.9), 1)
             body.append(f"{v}.position.set((col - {num((g['cols'] - 1) / 2)}) * {num(sp)}, {num(y)}, (row - {num((g['rows'] - 1) / 2)}) * {num(sp)});")
             lay_desc = f"{g['rows']} x {g['cols']} grid, spacing {num(sp)}"
+        if edges:
+            body.append(f"{v}.add(new THREE.LineSegments(edgeGeometry, edgeMaterial));")
         if cast:
             body.append(f"{v}.castShadow = true;")
         body += [f"{container}.add({v});", f"{vs}.push({v});"]
@@ -455,6 +471,10 @@ def group_code(rng, g):
         f"Layout: {lay_desc}. Animation: {anim_desc}.",
         f"Floor: {think_floor}",
     ]
+    if edges:
+        think.append(f"Look: unlit means no shading, so dark {edge_col} EdgesGeometry outlines give every face edge definition.")
+    elif STYLE == "shaded" and MATERIALS[g["mat"]][2]:
+        think.append("Look: low roughness for clear highlights" + (" and castShadow on." if cast else "."))
     return dict(setup=setup, update=update, ret=ret, think=think, checks_meshes=[cm],
                 lit=MATERIALS[g["mat"]][2], animated=anim != "none")
 
@@ -535,6 +555,18 @@ STYLE = "plain"
 # use this one sentence frame: tools/gen_csm2a_v6.py builds kind-contrast groups with it (same sentence, different kind
 # of object). Never set it to a benchmark frame.
 FRAME_OVERRIDE = None
+# "shaded" (csm2a_v6 rerun) = everything "polished" does, plus: lit materials tuned for visible highlights (standard
+# roughness 0.25-0.35 / metalness 0.15-0.3, metallic = metalness 0.6 so it keeps its colour without an environment map,
+# glossy Phong shininess 100-150), unlit faceted shapes get dark EdgesGeometry outlines (still MeshBasicMaterial, so
+# still unlit, but every face edge reads), and full modules add a cool rim light from behind. Material types never
+# change, so every harness and benchmark check is the same.
+POLISHED_STYLES = ("polished", "shaded")
+EDGE_SHAPES = ("cube", "box", "cylinder", "cone", "pyramid", "octa", "ico", "dodeca", "tetra")
+
+
+def dark_hex(v):
+    r, g, b = (v >> 16) & 255, (v >> 8) & 255, v & 255
+    return hx((int(r * 0.35) << 16) | (int(g * 0.35) << 8) | int(b * 0.35))
 # Phrasings used ONLY by the benchmark (never in training).
 BENCH_FN_FRAMES = [
     "For my little Three.js project I want {obj}. Can you write the function?",
@@ -591,7 +623,7 @@ def gen_module(rng, bench=False):
     g = make_group_spec(rng, only_holdout=bench)
     c = group_code(rng, g)
     asked_shadows = rng.random() < 0.55
-    polished = STYLE == "polished"
+    polished = STYLE in POLISHED_STYLES
     shadows = asked_shadows or polished
     controls = rng.random() < 0.5
     resize = rng.random() < 0.6
@@ -648,6 +680,9 @@ def gen_module(rng, bench=False):
     if polished and lights != "hemi":
         L.append("scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.6));")
         lt += " + HemisphereLight fill"
+    if STYLE == "shaded":
+        L += ["const rim = new THREE.DirectionalLight(0x93c5fd, 0.8);", "rim.position.set(-5, 4, -6);", "scene.add(rim);"]
+        lt += " + cool rim light from behind"
     if shadows:
         L.append(f"{key}.castShadow = true;")
         if polished:

@@ -6,9 +6,11 @@ Built from what CSM2A-1.5B-2026-12-05-2224 (run 5) got wrong on the held-out fas
     a tower of cubes, a module prompt -> a picking function) -> kind-contrast groups: the SAME sentence frame filled
     with 3 different kinds of object (helper object / compound / particles / instanced / picking / keyboard), so only
     the object description decides the answer's template;
-  * plain, flat-looking scenes (Talmeez wants shaded Three.js) -> threejs_synth.STYLE = "polished": metallic surfaces
-    no longer render black (metalness 0.8), every mesh casts shadows, every full module / HTML page gets soft shadows,
-    a hemisphere fill light and ACES filmic tone mapping;
+  * plain, flat-looking scenes (Talmeez wants shaded Three.js) -> threejs_synth.STYLE = "shaded": metallic surfaces
+    no longer render black (metalness 0.6 keeps the colour without an environment map), lit materials tuned for clear
+    highlights, unlit faceted shapes get dark EdgesGeometry outlines, every mesh casts shadows, every full module /
+    HTML page gets soft shadows, a hemisphere fill, a cool rim light and ACES filmic tone mapping (the first run 6
+    attempt used "polished" and was stopped at 5.5 min, no checkpoint);
   * plus everything from csm2a_v5 (rare kinds with many phrasings, module + HTML page format pairs, animation-heavy
     minimal pairs, requirement drills).
 Outputs (JSONL {"text", "kind", "checks"}), every code example executed against real three.js
@@ -50,7 +52,7 @@ NEW_FN_FRAMES = [
 ]
 T.EXTRA_FN_FRAMES[:] = T.FN_FRAMES + NEW_FN_FRAMES
 assert not set(T.EXTRA_FN_FRAMES) & set(T.BENCH_FN_FRAMES)
-T.STYLE = "polished"
+T.STYLE = "shaded"
 CONTRAST_FRAMES = [f for f in T.FN_FRAMES + NEW_FN_FRAMES if "Return an update(t)" not in f]
 CONTRAST_KINDS = [T.gen_object_function, T.gen_compound, T.gen_particles, T.gen_instanced, T.gen_picking,
                   T.gen_keyboard]
