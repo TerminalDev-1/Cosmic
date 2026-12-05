@@ -1,5 +1,5 @@
 """
-build_csm2a_v5.py - corpus `csm2a_v5` for CSM2A-1.5B post-training run 4 (30 min, resumed from
+build_csm2a_v5.py - corpus `csm2a_v5` for CSM2A-1.5B post-training run 5 (30 min, resumed from
 CSM2A-1.5B-2026-12-05-2130).
 Copyright (c) 2026 Talmeez Ahmad (Apache-2.0)
 
@@ -14,7 +14,7 @@ write another one in the code. So (tools/gen_csm2a_v5.py):
       - format pairs: the same object as a JavaScript module and as a complete HTML page, next to each other,
       - minimal pairs with the animation swapped most often, requirement drills.
   * Replay, ~42%: Python, English, csm2a_v4 Three.js (with its markers) and csm2a_v1 general examples. Python and
-    English were still weak after run 3 (45% replay), so the share stays high.
+    English were still weak after run 4 (45% replay), so the share stays high.
 Every example fits 2,048 tokens and ends with <|eot|>; no new prompt was seen in csm2a_v1-v4, the benchmarks or the QA
 prompt sets; no val prompt is in train. Val is written without markers. Zero distillation.
 

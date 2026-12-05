@@ -1,4 +1,4 @@
-"""gen_csm2a_v5.py - new Three.js data for corpus csm2a_v5 (CSM2A-1.5B post-training run 4).
+"""gen_csm2a_v5.py - new Three.js data for corpus csm2a_v5 (CSM2A-1.5B post-training run 5).
 Copyright (c) 2026 Talmeez Ahmad (Apache-2.0)
 
 Built from what CSM2A-1.5B-2026-12-05-2130 got wrong on the held-out fast benchmark:
