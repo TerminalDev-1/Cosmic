@@ -37,5 +37,6 @@ Full write-up in `COSMIC_V2.md` ("Step 4 result"), logs in `bench/sq_v1/`, scrip
   size a ~6B MoE into the freed ~1.8 GB.
 
 ## Later
-- ~~Cosmic Attention slot kernel / Attention Storage Bus~~: shelved 2026-12-05 (the memory path performed worse in Phase 0).
+- Cosmic Attention slot kernel (speed + needle recall fix, then re-run Phase 0 incl. M = 128) and the Attention Storage Bus:
+  **paused** 2026-12-05 (the memory path performed worse in Phase 0); we will come back to them.
 - Remaining 4B idle (~6.5%): the end-of-micro-step optimizer drain (~38 ms) is the largest single wait.

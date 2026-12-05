@@ -1,6 +1,6 @@
 # Cosmic V2 — Design Plan (working name)
 
-Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Branch: `cosmic-v2`. Status: **Phase 0 done (not passed); Cosmic Attention and the Attention Storage Bus are shelved (Talmeez, 2026-12-05: the memory path performed worse, so it is not being pursued now). Throughput plan done through step 4c.**
+Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Branch: `cosmic-v2`. Status: **Phase 0 done (not passed); Cosmic Attention and the Attention Storage Bus are paused (Talmeez, 2026-12-05: the memory path performed worse, so it is on hold for now; we will come back to it). Throughput plan done through step 4c.**
 
 ## Why V2
 
@@ -25,10 +25,10 @@ V2 fixes (1) in the architecture and (2) by sizing the model to what this GPU ca
   checkpoints, as today.
 - **Causality QA** (`past_diff == 0`) and honest baselines as for every Cosmic version.
 
-## 1. Cosmic Attention (replaces Scoped Attention's role as the long-range path) — shelved 2026-12-05
+## 1. Cosmic Attention (replaces Scoped Attention's role as the long-range path) — paused 2026-12-05
 
-> **Shelved (2026-12-05, Talmeez):** Phase 0 showed the memory slots performing worse (slower, needle recall
-> `100% -> 14.55%`), so Cosmic Attention and the bus in section 2 are not being worked on now. The code stays in the
+> **Paused (2026-12-05, Talmeez):** Phase 0 showed the memory slots performing worse (slower, needle recall
+> `100% -> 14.55%`), so Cosmic Attention and the bus in section 2 are on hold for now; we will come back to them. The code stays in the
 > engine behind `--slots M` (off by default); the Phase 0 checkpoints were deleted from gpupc.
 
 

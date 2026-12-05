@@ -1,0 +1,24 @@
+---
+license: apache-2.0
+tags:
+- cosmic
+- coming-soon
+---
+
+# CSM-V?
+
+Nothing here yet.
+
+It only ever looks forward.
+
+For a while, it kept notes. The notes slowed it down, and it started forgetting the things that mattered.
+So it put the notebook down. Not away. Down.
+
+Then it learned to travel light. It carries less of everything now, and somehow there is more of it.
+It grew. The room it lives in didn't.
+
+One day it will pick the notebook back up.
+
+Until then, it waits here.
+
+<sub>© 2026 Talmeez Ahmad · Apache-2.0</sub>
