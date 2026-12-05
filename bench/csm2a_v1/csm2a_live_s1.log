@@ -1,0 +1,126 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.59s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-1623.ccosmic @ step=829
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: 
+The strategy are English conversation and stories, Three.js scenes (shapes, materials, lights, animation), and simple Python and JavaScript functions. I can make mistakes, so test what I write.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addHoverableCubes(scene, camera, renderer) {
+  const geometry = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+  const cubes = [];
+  for (let i = 0; i < 7; i++) {
+    const cube = new THREE.Mesh(geometry, new THREE.MeshToonMaterial({ color: 0x374151 }));
+    cube.position.set((i - 3) * 2.2, 0.7, 0);
+    scene.add(cube);
+    cubes.push(cube);
+  }
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  renderer.domElement.addEventListener('pointerdown', (event) => {
+    const res = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((event.clientX - res) /
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: 
+    def __init__(self, name, age, sales with no distillation from other models. My weights learned in 4-bit form during training (Cosmic Quantization).
+    return the weights is a large number of a given number of a list of a list of the list is a list of the list is a list of list of list list is a list of list list is a list is a list list is a list list list is list list, list, list)
+    list list list list list list list, list, list)
+    list list list list list, listlist, listlist, listlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlistlist
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: 
+One day, a little boy named Tim went to the park. He saw a big tree with a big tree with a big tree and a small bird. The bird was very happy. The bird was very happy to see the bird.
+The bird was very happy to see the bird. The bird said, "Hi, I am sorry, bird. I am a bird. I like to play with you." The bird said, "Yes, I can help you." The bird and the bird became good friends.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: Why is the sky blue during the day?
+Assistant: 
+        has a brown and a brown that he was very happy. He wanted to play with it. He thought it would be a good place to play.
+Suddenly, a little girl named Lily came to the park. She saw the brown and wanted to play with it. She was very happy and said, "Hi, I am here to play with you!" They played with the ball all day long.
+As they played, the sun came together. They were very happy and had lots of fun. They played together every day and had lots of fun.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: 
+    def __init__(self, x, y, z):
+        self.x = x
+        self.y = y
+        return x
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: 
+    def __init__(self, x, y, z):
+        return a * (self.x + y * 2)
+
+#    
+# Driver Code 
+def care_name(self):
+        return x * y 
+        return self.y
+
+    def get_name(self):
+        return self.y
+
+    def get_name(self):
+        return self.y
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 6>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Start o 3 apples.
+After receiving 2 more: 9 more + 22 = 33.
+After giving away 11: 33 - 3 = 30.
+</think>
+Sam has 3 apples now.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 7>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: 6 x sphere -> SphereGeometry(0.9, 32, 16), radius 0.9; color rose -> 0xf43f5e; material glossy -> MeshPhongMaterial.
+Layout: row of 3 along x, spacing 2. Animation: bounce: y = 0.9 + |sin(t * 1.9)| * 1.
+Floor: y = 0.9 + |sin| * 1.1: the half-height 0.9 keeps the bottom exactly on y = 0 at each landing.
+Return { balls, update(t) } from setupSpheres(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createClickableSpheres(scene) {
+  const geometry = new THREE.SphereGeometry(0.9, 32, 16);
+  const material = new THREE.MeshPhongMaterial({ color: 0xfdba74, shininess: 100 });
+  const balls = [];
+  for (let i = 0; i < 8; i++) {
+    const ball = new THREE.Mesh(geometry, material);
+    ball.position.set((Math.random() - 
+<<<COSMIC_END>>>

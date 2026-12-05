@@ -1068,16 +1068,17 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
         s_gclip = (g_rms > 1.0f) ? (1.0f / (g_rms + 1e-6f)) : 1.0f;
         float g_rms_clipped = g_rms * s_gclip;
 
-        // Update block-level adaptive RMS cleanly on the final micro-batch (or smooth EMA)
+        // Block second moment accumulated over ALL micro-batches, the same way as m (spike fix 2026-12-05):
+        // first micro decays the old v by beta2, every micro adds (1 - beta2) * inv_accum * g_rms^2. It used to
+        // see only the last micro's g_rms, so a block with gradient in earlier micros but ~none in the last one
+        // divided a full momentum by a tiny v and took a huge step (CSM2A-1.5B stage 1 loss spikes).
         float prev_s = __half2float(v_rms[blk_id]) * (1.0f / 1024.0f);
-        if (is_last_micro) {
-            float v_new = beta2 * (prev_s * prev_s) + (1.0f - beta2) * (g_rms_clipped * g_rms_clipped);
-            float s_new = sqrtf(v_new);
-            v_rms[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new * 1024.0f)));
-            s_vhat = s_new * bc2_sqrt_inv;
-        } else {
-            s_vhat = prev_s * bc2_sqrt_inv;
-        }
+        float v_old = prev_s * prev_s;
+        float v_add = (1.0f - beta2) * inv_accum * (g_rms_clipped * g_rms_clipped);
+        float v_new = is_first_micro ? (beta2 * v_old + v_add) : (v_old + v_add);
+        float s_new = sqrtf(v_new);
+        v_rms[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new * 1024.0f)));
+        s_vhat = s_new * bc2_sqrt_inv;
     }
     __syncthreads();
 
@@ -1160,15 +1161,17 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
         s_gclip = (g_rms > 1.0f) ? (1.0f / (g_rms + 1e-6f)) : 1.0f;
         float g_rms_clipped = g_rms * s_gclip;
 
+        // Block second moment accumulated over ALL micro-batches, the same way as m (spike fix 2026-12-05):
+        // first micro decays the old v by beta2, every micro adds (1 - beta2) * inv_accum * g_rms^2. It used to
+        // see only the last micro's g_rms, so a block with gradient in earlier micros but ~none in the last one
+        // divided a full momentum by a tiny v and took a huge step (CSM2A-1.5B stage 1 loss spikes).
         float prev_s = __half2float(v_rms[blk_id]) * (1.0f / 1024.0f);
-        if (is_last_micro) {
-            float v_new = beta2 * (prev_s * prev_s) + (1.0f - beta2) * (g_rms_clipped * g_rms_clipped);
-            float s_new = sqrtf(v_new);
-            v_rms[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new * 1024.0f)));
-            s_vhat = s_new * bc2_sqrt_inv;
-        } else {
-            s_vhat = prev_s * bc2_sqrt_inv;
-        }
+        float v_old = prev_s * prev_s;
+        float v_add = (1.0f - beta2) * inv_accum * (g_rms_clipped * g_rms_clipped);
+        float v_new = is_first_micro ? (beta2 * v_old + v_add) : (v_old + v_add);
+        float s_new = sqrtf(v_new);
+        v_rms[blk_id] = __float2half(fmaxf(0.0f, fminf(60000.0f, s_new * 1024.0f)));
+        s_vhat = s_new * bc2_sqrt_inv;
     }
     __syncthreads();
 
@@ -1440,6 +1443,12 @@ static void opt_launch(size_t w_off, size_t blk_off, size_t e0, size_t ne, int8_
             m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
             is_first_micro, is_last_micro, inv_accum, e0, g_m4);
     }
+}
+
+// Zero-token expert optimizer steps (first / last micro-step) since start-up; see the MoE backward loop.
+static unsigned long long g_zero_tok_first = 0, g_zero_tok_last = 0;
+extern "C" EXPORT void cosmic_gpu_zero_tok_stats(unsigned long long* first, unsigned long long* last) {
+    *first = g_zero_tok_first; *last = g_zero_tok_last;
 }
 
 static int g_opt_overlap = 1; // --no-opt-overlap: old serial copy -> kernel -> copy on one stream
@@ -2748,7 +2757,23 @@ EXPORT float cosmic_gpu_train_micro_step(
 
             for (int e = 0; e < E; e++) {
                 int M = h_counts[e];
-                if (M == 0) continue;
+                if (M == 0) {
+                    // Spike fix (2026-12-05): an expert with no tokens still has to take its optimizer step on the
+                    // first micro-step (momentum / v decay) and the last one (weight update). Skipping it let the
+                    // momentum of a starved expert pile up undecayed. Middle micro-steps add nothing: skip them.
+                    if (is_first || is_last) {
+                        if (is_first) g_zero_tok_first++;
+                        if (is_last) g_zero_tok_last++;
+                        size_t c_down = (size_t)F * D, c_gu = (size_t)D * 2 * F;
+                        CUDA_CHECK(cudaMemsetAsync(G.grad_scratch, 0, c_down * sizeof(float), 0));
+                        run_opt_step(G.off_ffn_down[l][e], G.blk_ffn_down[l][e], c_down,
+                            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
+                        CUDA_CHECK(cudaMemsetAsync(G.grad_scratch, 0, c_gu * sizeof(float), 0));
+                        run_opt_step(G.off_ffn_gu[l][e], G.blk_ffn_gu[l][e], c_gu,
+                            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
+                    }
+                    continue;
+                }
                 int e_off = h_offsets[e];
                 // Recompute this expert's local forward (fast, only M tokens!)
                 moe_gather_bf16_kernel<<<((size_t)M * D + blk - 1) / blk, blk>>>(

@@ -1,0 +1,11 @@
+<<<COSMIC_PROMPT>>>User: Hey there, who are you?
+Assistant: <<<COSMIC_PROMPT>>>User: Who made you, and how big are you?
+Assistant: <<<COSMIC_PROMPT>>>User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: <<<COSMIC_PROMPT>>>User: Tell me a short story.
+Assistant: <<<COSMIC_PROMPT>>>User: Why is the sky blue during the day?
+Assistant: <<<COSMIC_PROMPT>>>User: Write a Python function to check if a string is a palindrome.
+Assistant: <<<COSMIC_PROMPT>>>User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: <<<COSMIC_PROMPT>>>User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+<<<COSMIC_PROMPT>>>User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>

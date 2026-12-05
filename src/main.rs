@@ -108,7 +108,7 @@ fn ckpt_is_int8_layout(path: &str) -> bool {
 /// Default expert count (Top-2) of the big Sparse MoE presets, 0 for every other preset.
 /// One (layer, expert) pair = 3 x 1536 x 1792 = 8.26M params; trunk ~0.17B.
 fn big_moe_experts(preset: &str) -> usize {
-    match preset { "2b" => 16, "3b" => 22, "4b" => 24, "5b" => 24, "6b" => 30, _ => 0 }
+    match preset { "1.5b" => 14, "2b" => 16, "3b" => 22, "4b" => 24, "5b" => 24, "6b" => 30, _ => 0 }
 }
 static CQ_REFIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(100);
 
@@ -207,17 +207,18 @@ fn run_gpu_mode(
         "1b"   => (22usize, 2048usize, 5376usize, 128usize,  4usize,  512usize, 4.0e-4f32, 2.0e-5f32),
         // Big Sparse MoE ladder (2026-12-05): same D/F trunk as 4b, size set by L and the default expert count
         // (see big_moe_experts). They default to CQ + 4-bit momentum + INT8 masters in pinned RAM.
+        "1.5b" => (12usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         "2b"   => (14usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         "3b"   => (16usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         "4b"   => (20usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         "5b"   => (24usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         "6b"   => (24usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         other  => panic!(
-            "Unknown --preset '{}'. Valid presets: 1m, 5m, 10m, 15m, 25m, 50m, 75m, 100m, 200m, 300m, 400m, 500m, 600m, 700m, 800m, 900m, 1b, 2b, 3b, 4b, 5b, 6b",
+            "Unknown --preset '{}'. Valid presets: 1m, 5m, 10m, 15m, 25m, 50m, 75m, 100m, 200m, 300m, 400m, 500m, 600m, 700m, 800m, 900m, 1b, 1.5b, 2b, 3b, 4b, 5b, 6b",
             other
         ),
     };
-    // Big presets (2b..6b) default to their expert count (Top-2) + Block-64 INT8 weights + Pinned-RAM Opt + CQ.
+    // Big presets (1.5b..6b) default to their expert count (Top-2) + Block-64 INT8 weights + Pinned-RAM Opt + CQ.
     let b = match BATCH_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => b_preset, v => v };
     let t = match SEQ_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => t_preset, v => v };
     let big = big_moe_experts(preset);
@@ -626,6 +627,13 @@ fn run_gpu_mode(
         println!("  [REAL TOKENS] {:.2}M non-padding tokens trained = {:.0} real tok/s ({:.1}% of row positions){}",
             real_toks as f64 / 1e6, real_toks as f64 / total_sec, 100.0 * real_toks as f64 / total_toks.max(1) as f64,
             if pack { " | packed" } else { "" });
+    }
+    {
+        let (mut zf, mut zl) = (0u64, 0u64);
+        unsafe { gpu_ffi::cosmic_gpu_zero_tok_stats(&mut zf, &mut zl); }
+        if zf + zl > 0 {
+            println!("  [MOE] zero-token expert optimizer steps: {} first-micro (momentum/v decay) + {} last-micro (weight update) — skipped before the 2026-12-05 spike fix", zf, zl);
+        }
     }
 
     if !save_path.is_empty() {
