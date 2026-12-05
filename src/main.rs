@@ -34,8 +34,36 @@ fn wsd_lr(frac: f32, max_lr: f32, min_lr: f32) -> f32 {
     }
 }
 
+/// Attribute markers (`--attr-weight`): the corpus builder wraps attribute spans of an answer (hex colours, counts,
+/// geometry / material names) in ATTR_OPEN ... ATTR_CLOSE. They are always stripped before tokenizing; with
+/// --attr-weight on, every answer token overlapping a span gets bit 15 (ATTR_TOKEN_FLAG) on its id, which the CE
+/// kernel reads as "scale this target's gradient". Ids stay < 8192, so the flag never collides with a real id.
+const ATTR_OPEN: char = '\u{1}';
+const ATTR_CLOSE: char = '\u{2}';
 #[cfg(feature = "gpu")]
-fn parse_sft_examples(text: &str, bpe: &BpeTokenizer, max_seq: usize) -> Vec<(usize, Vec<u16>)> {
+const ATTR_TOKEN_FLAG: u16 = 0x8000;
+static ATTR_W_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn strip_attr_markers(s: &str) -> String {
+    if s.contains(ATTR_OPEN) || s.contains(ATTR_CLOSE) { s.replace([ATTR_OPEN, ATTR_CLOSE], "") } else { s.to_string() }
+}
+
+/// Strips the markers of one answer and returns (clean text, byte spans of the marked attribute text).
+#[cfg(feature = "gpu")]
+fn attr_spans(s: &str) -> (String, Vec<(usize, usize)>) {
+    let mut out = String::with_capacity(s.len());
+    let mut spans = Vec::new();
+    let mut open: Option<usize> = None;
+    for ch in s.chars() {
+        if ch == ATTR_OPEN { open = Some(out.len()); }
+        else if ch == ATTR_CLOSE { if let Some(o) = open.take() { if out.len() > o { spans.push((o, out.len())); } } }
+        else { out.push(ch); }
+    }
+    (out, spans)
+}
+
+#[cfg(feature = "gpu")]
+fn parse_sft_examples(text: &str, bpe: &BpeTokenizer, max_seq: usize, mark: bool) -> Vec<(usize, Vec<u16>)> {
     let norm = text.replace("\r\n", "\n");
     let mut out = Vec::new();
     for raw in norm.split("\n\nUser: ") {
@@ -48,8 +76,18 @@ fn parse_sft_examples(text: &str, bpe: &BpeTokenizer, max_seq: usize) -> Vec<(us
         };
         if let Some(pos) = full_str.find("\nAssistant: ") {
             let split_at = pos + "\nAssistant: ".len();
-            let p_ids = bpe.encode(full_str[..split_at].as_bytes());
-            let a_ids = bpe.encode(full_str[split_at..].as_bytes());
+            let p_ids = bpe.encode(strip_attr_markers(&full_str[..split_at]).as_bytes());
+            let (a_text, spans) = attr_spans(&full_str[split_at..]);
+            let mut a_ids = bpe.encode(a_text.as_bytes());
+            if mark && !spans.is_empty() {
+                let (mut off, mut si) = (0usize, 0usize);
+                for id in a_ids.iter_mut() {
+                    let end = off + bpe.token_byte_len(*id);
+                    while si < spans.len() && spans[si].1 <= off { si += 1; }
+                    if si < spans.len() && spans[si].0 < end && off < spans[si].1 { *id |= ATTR_TOKEN_FLAG; }
+                    off = end;
+                }
+            }
             if p_ids.len() >= 2 && a_ids.len() >= 2 && p_ids.len() + 4 < max_seq {
                 let mut combined = Vec::with_capacity((p_ids.len() + a_ids.len()).min(max_seq + 1));
                 combined.extend_from_slice(&p_ids);
@@ -69,7 +107,7 @@ fn fill_sft_slot(ex: &(usize, Vec<u16>), t: usize, idx_slot: &mut [u16], tgt_slo
     tgt_slot.fill(0xFFFFu16);
     let max_pos = full.len().saturating_sub(1).min(t);
     for pos in 0..max_pos {
-        idx_slot[pos] = full[pos];
+        idx_slot[pos] = full[pos] & !ATTR_TOKEN_FLAG;
         if pos + 1 >= *p_len {
             tgt_slot[pos] = full[pos + 1];
         }
@@ -136,7 +174,7 @@ fn fill_packed_row(
         }
         let take = occ.min(t - off);
         for pos in 0..take {
-            idx[off + pos] = full[pos];
+            idx[off + pos] = full[pos] & !ATTR_TOKEN_FLAG;
             lpos[off + pos] = pos as u16;
             if pos + 1 >= *p_len { tgt[off + pos] = full[pos + 1]; }
         }
@@ -1033,6 +1071,10 @@ fn main() {
         } else if (args[i] == "--cq-refit" || args[i] == "--sq-refit") && i + 1 < args.len() {
             CQ_REFIT.store(args[i + 1].parse().unwrap_or(100), std::sync::atomic::Ordering::Relaxed);
             i += 2;
+        } else if args[i] == "--attr-weight" && i + 1 < args.len() {
+            let w: f32 = args[i + 1].parse().expect("bad --attr-weight");
+            ATTR_W_BITS.store(w.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
         } else if args[i] == "--max-tokens" && i + 1 < args.len() {
             max_gen_tokens = args[i + 1].parse().unwrap_or(240);
             i += 2;
@@ -1072,10 +1114,12 @@ fn main() {
     let batch_size: usize = pos.get(3).and_then(|s| s.parse().ok()).unwrap_or(16);
     let seg_len: usize = pos.get(4).and_then(|s| s.parse().ok()).unwrap_or(256);
 
-    let train_text = fs::read_to_string(train_path)
+    let marked_train = fs::read_to_string(train_path)
         .unwrap_or_else(|e| panic!("Failed to read {}: {}", train_path, e));
+    // Attribute markers only matter to the --aligned example parser; every other use sees clean text.
+    let train_text = strip_attr_markers(&marked_train);
     let val_text_opt = if !val_path.is_empty() {
-        Some(fs::read_to_string(val_path).unwrap_or_else(|e| panic!("Failed to read {}: {}", val_path, e)))
+        Some(strip_attr_markers(&fs::read_to_string(val_path).unwrap_or_else(|e| panic!("Failed to read {}: {}", val_path, e))))
     } else {
         None
     };
@@ -1106,9 +1150,31 @@ fn main() {
         if gpu_flag {
             let (sft_tr, sft_va) = if sft_flag {
                 let sft_seq = match SEQ_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => 512, v => v };
-                let s_tr = parse_sft_examples(&train_text, &bpe_tok, sft_seq);
+                let attr_w = f32::from_bits(ATTR_W_BITS.load(std::sync::atomic::Ordering::Relaxed));
+                let mark = attr_w > 0.0 && attr_w != 1.0;
+                let s_tr = parse_sft_examples(&marked_train, &bpe_tok, sft_seq, mark);
+                if mark {
+                    let err = unsafe { gpu_ffi::cosmic_gpu_attr_weight_selftest(attr_w) };
+                    let pass = (0.0..=1e-6).contains(&err);
+                    println!("  [ATTR] self-test {} (flagged grads = {:.2} x plain, loss unchanged; max err {:.2e})",
+                        if pass { "[PASS]" } else { "[FAIL]" }, attr_w, err);
+                    if !pass { panic!("attribute-weight self-test failed"); }
+                    let (mut flagged, mut ans, mut shown) = (0usize, 0usize, Vec::new());
+                    for (p_len, full) in &s_tr {
+                        for &id in &full[*p_len..] {
+                            ans += 1;
+                            if id & ATTR_TOKEN_FLAG != 0 {
+                                flagged += 1;
+                                if shown.len() < 24 { shown.push(bpe_tok.decode(&[id & !ATTR_TOKEN_FLAG])); }
+                            }
+                        }
+                    }
+                    println!("  [ATTR] --attr-weight {:.2}: {} of {} answer tokens flagged ({:.2}%); first: {:?}",
+                        attr_w, flagged, ans, 100.0 * flagged as f64 / ans.max(1) as f64, shown);
+                    unsafe { gpu_ffi::cosmic_gpu_set_attr_weight(attr_w); }
+                }
                 let s_va = if let Some(ref vt) = val_text_opt {
-                    parse_sft_examples(vt, &bpe_tok, sft_seq)
+                    parse_sft_examples(vt, &bpe_tok, sft_seq, false)
                 } else {
                     Vec::new()
                 };

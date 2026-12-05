@@ -130,6 +130,12 @@ impl BpeTokenizer {
         out
     }
 
+    /// Number of bytes token `id` decodes to (0 for an unknown id). Byte-level BPE: the decoded bytes of an
+    /// encoding concatenate to the input exactly, so summing these gives each token's byte offset.
+    pub fn token_byte_len(&self, id: u16) -> usize {
+        self.id_to_bytes.get(id as usize).map_or(0, |b| b.len())
+    }
+
     pub fn decode(&self, ids: &[u16]) -> String {
         let mut bytes = Vec::with_capacity(ids.len() * 4);
         for &id in ids {

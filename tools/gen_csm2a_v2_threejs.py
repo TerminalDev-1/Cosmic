@@ -99,6 +99,7 @@ def main():
     ap.add_argument("--n-html", type=int, default=6000)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--seed", type=int, default=2026_12_05_3)
+    ap.add_argument("--prefix", default="csm2a_v2", help="output file prefix (csm2a_v2, csm2a_v4, ...)")
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
     if a.banned.endswith(".jsonl"):  # one JSON string per line: survives any character inside a prompt
@@ -134,15 +135,15 @@ def main():
                         continue
                     seen.add(prompt_of(text))
                     kept.append(text)
-                    fo.write(json.dumps(dict(text=text, kind=tag if transform else ex["gen"])) + "\n")
+                    fo.write(json.dumps(dict(text=text, kind=tag if transform else ex["gen"], checks=ex["checks"])) + "\n")
                 print(f"  [{tag}] kept {len(kept):,}/{n:,} (generated {gen_n:,}, harness fails {fail:,})", flush=True)
         return len(kept), gen_n, fail
 
-    s1 = run(a.n_three, T.generate, "threejs", "csm2a_v2_threejs.jsonl")
-    s2 = run(a.n_html, lambda r: (T.gen_module(r), "gen_module"), "html", "csm2a_v2_html.jsonl", transform=to_html)
+    s1 = run(a.n_three, T.generate, "threejs", f"{a.prefix}_threejs.jsonl")
+    s2 = run(a.n_html, lambda r: (T.gen_module(r), "gen_module"), "html", f"{a.prefix}_html.jsonl", transform=to_html)
     json.dump(dict(threejs=dict(kept=s1[0], generated=s1[1], harness_fail=s1[2]),
                    html=dict(kept=s2[0], generated=s2[1], harness_fail=s2[2]), three_version=THREE_VER, seed=a.seed),
-              open(os.path.join(a.out_dir, "csm2a_v2_threejs_stats.json"), "w"), indent=2)
+              open(os.path.join(a.out_dir, f"{a.prefix}_threejs_stats.json"), "w"), indent=2)
     print("done", flush=True)
 
 

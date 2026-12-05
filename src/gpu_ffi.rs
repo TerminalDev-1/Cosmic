@@ -70,6 +70,10 @@ extern "C" {
     /// 4-bit momentum (--opt4). Call before cosmic_gpu_init.
     pub fn cosmic_gpu_set_m4(on: i32);
     pub fn cosmic_gpu_set_moe_async(on: i32);
+    /// --attr-weight W: gradient multiplier for attribute-flagged targets (bit 15 of a target id). 1 = off.
+    pub fn cosmic_gpu_set_attr_weight(w: f32);
+    /// Self-test of the attribute weighting in the CE kernel; returns the max abs error (0 = pass, < 0 = CUDA error).
+    pub fn cosmic_gpu_attr_weight_selftest(w: f32) -> f32;
     /// Expert balance bias step (gamma, < 0 = keep) and router LR multiplier (<= 0 = keep). Defaults 0.01 / 0.1.
     pub fn cosmic_gpu_set_route_balance(gamma: f32, router_lr_scale: f32);
     /// --step-stats: per-step optimizer / logit / expert-load diagnostics CSV (null or empty = off).

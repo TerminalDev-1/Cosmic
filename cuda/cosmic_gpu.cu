@@ -951,14 +951,19 @@ __global__ void add_inplace_kernel(float* __restrict__ a, const float* __restric
     if (i < N) a[i] += b[i];
 }
 
+// Targets: 0xFFFF = masked; bit 15 set (ATTR_FLAG) = an attribute token (--attr-weight): its gradient is scaled by
+// attr_w. The reported loss stays the plain, unweighted cross-entropy, so loss / BPC numbers remain comparable.
+#define ATTR_FLAG 0x8000u
 __global__ void fused_ce_loss_bwd_kernel(
     const float* __restrict__ logits, const uint16_t* __restrict__ targets,
-    float* __restrict__ dlogits, float* __restrict__ loss_sum, int N, int V, int compute_grad, int denom
+    float* __restrict__ dlogits, float* __restrict__ loss_sum, int N, int V, int compute_grad, int denom, float attr_w
 ) {
     int row = blockIdx.x;
     if (row >= N) return;
     int tid = threadIdx.x;
     int tgt = (int)targets[row];
+    float gw = 1.0f;
+    if (tgt != 0xFFFF && (tgt & ATTR_FLAG)) { tgt &= ~ATTR_FLAG; gw = attr_w; }
     if (tgt == 0xFFFF || tgt >= V) {
         if (compute_grad) {
             float* dr = dlogits + (size_t)row * V;
@@ -978,6 +983,7 @@ __global__ void fused_ce_loss_bwd_kernel(
     for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
     float inv_sum = 1.0f / __shfl_sync(0xffffffff, lsum, 0);
     float inv_D = 1.0f / (float)(denom > 0 ? denom : N);
+    float g_D = gw * inv_D;
 
     if (tid == 0) {
         float pt = expf(lr[tgt] - maxv) * inv_sum;
@@ -987,7 +993,7 @@ __global__ void fused_ce_loss_bwd_kernel(
         float* dr = dlogits + (size_t)row * V;
         for (int v = tid; v < V; v += 32) {
             float p = expf(lr[v] - maxv) * inv_sum;
-            dr[v] = (p - (v == tgt ? 1.0f : 0.0f)) * inv_D;
+            dr[v] = (p - (v == tgt ? 1.0f : 0.0f)) * g_D;
         }
     }
 }
@@ -2683,6 +2689,44 @@ EXPORT int cosmic_gpu_opt_overlap_selftest(long long* out_bytes_diff, int* out_c
 
 EXPORT void cosmic_gpu_set_opt_overlap(int on) { g_opt_overlap = on ? 1 : 0; }
 EXPORT void cosmic_gpu_set_m4(int on) { g_m4 = on ? 1 : 0; } // call before cosmic_gpu_init
+// --attr-weight W: gradient multiplier for attribute-flagged targets (bit 15). 1 = off.
+static float g_attr_w = 1.0f;
+EXPORT void cosmic_gpu_set_attr_weight(float w) { g_attr_w = w > 0.0f ? w : 1.0f; }
+// Self-test of the attribute weighting: the same logits through the CE kernel with flagged targets at weight w and
+// with plain targets at weight 1. The loss must match exactly; flagged rows' gradients must be exactly w x the plain
+// ones, all other rows identical; masked rows zero. Returns the max abs error (0 = pass), -1 on CUDA failure.
+EXPORT float cosmic_gpu_attr_weight_selftest(float w) {
+    const int N = 6, V = 97;
+    std::vector<float> h_lg((size_t)N * V);
+    uint32_t s = 12345u;
+    for (auto& x : h_lg) { s = s * 1664525u + 1013904223u; x = ((s >> 8) * (1.0f / 16777216.0f) - 0.5f) * 6.0f; }
+    const uint16_t plain[N] = {5, 17, 0xFFFF, 96, 0, 40};
+    const uint16_t flagged[N] = {5, (uint16_t)(17 | ATTR_FLAG), 0xFFFF, (uint16_t)(96 | ATTR_FLAG), 0, (uint16_t)(40 | ATTR_FLAG)};
+    float *d_lg = NULL, *d_g = NULL, *d_l = NULL; uint16_t* d_t = NULL;
+    if (cudaMalloc(&d_lg, h_lg.size() * 4) || cudaMalloc(&d_g, h_lg.size() * 4) || cudaMalloc(&d_l, 4) || cudaMalloc(&d_t, N * 2)) return -1.0f;
+    cudaMemcpy(d_lg, h_lg.data(), h_lg.size() * 4, cudaMemcpyHostToDevice);
+    std::vector<float> g0(h_lg.size()), g1(h_lg.size());
+    float l0 = 0.0f, l1 = 0.0f, zero = 0.0f;
+    for (int pass = 0; pass < 2; pass++) {
+        cudaMemcpy(d_t, pass ? flagged : plain, N * 2, cudaMemcpyHostToDevice);
+        cudaMemcpy(d_l, &zero, 4, cudaMemcpyHostToDevice);
+        fused_ce_loss_bwd_kernel<<<N, 32>>>(d_lg, d_t, d_g, d_l, N, V, 1, 5, pass ? w : 1.0f);
+        cudaMemcpy(pass ? g1.data() : g0.data(), d_g, h_lg.size() * 4, cudaMemcpyDeviceToHost);
+        cudaMemcpy(pass ? &l1 : &l0, d_l, 4, cudaMemcpyDeviceToHost);
+    }
+    cudaFree(d_lg); cudaFree(d_g); cudaFree(d_l); cudaFree(d_t);
+    if (cudaGetLastError() != cudaSuccess) return -1.0f;
+    float err = fabsf(l0 - l1);
+    for (int r = 0; r < N; r++) {
+        float k = (flagged[r] != 0xFFFF && (flagged[r] & ATTR_FLAG)) ? w : 1.0f;
+        for (int v = 0; v < V; v++) {
+            size_t i = (size_t)r * V + v;
+            err = fmaxf(err, fabsf(g1[i] - k * g0[i]));
+            if (r == 2) err = fmaxf(err, fabsf(g1[i]));
+        }
+    }
+    return err;
+}
 EXPORT void cosmic_gpu_set_moe_async(int on) { g_moe_async = on ? 1 : 0; }
 
 // 4-bit momentum codec test. (1) Unbiased: each of 16,384 values in [-1, 1] is encoded with 4,096 different seeds;
@@ -2741,6 +2785,7 @@ __global__ void argmax_correct_kernel(
     int row = blockIdx.x * blockDim.x + threadIdx.x;
     if (row >= N) return;
     int tgt = (int)targets[row];
+    if (tgt != 0xFFFF) tgt &= ~ATTR_FLAG;
     if (tgt == 0xFFFF || tgt >= V) return;
     const float* lr = logits + (size_t)row * V;
     int best = 0;
@@ -2912,7 +2957,7 @@ EXPORT float cosmic_gpu_train_micro_step(
     for (int i = 0; i < N; i++) if (h_tgt[i] != 0xFFFFu) denom++;
     if (denom <= 0) denom = N;
     CUDA_CHECK(cudaMemset(G.d_loss, 0, sizeof(float)));
-    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 1, denom);
+    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 1, denom, g_attr_w);
 
     linear_bwd_bf16in_and_step(G.dlogits, G.h_final_bf16, G.off_lm_head, G.blk_lm_head,
         G.t3, N, D, G.V, 0, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
@@ -3080,7 +3125,7 @@ EXPORT float cosmic_gpu_eval_batch(const uint16_t* h_idx, const uint16_t* h_tgt)
     CUDA_CHECK(cudaMemcpy(G.d_tgt, h_tgt, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
     forward_pass(B, T, G.d_idx, 0, 0);
     CUDA_CHECK(cudaMemset(G.d_loss, 0, sizeof(float)));
-    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 0, denom);
+    fused_ce_loss_bwd_kernel<<<N, 32>>>(G.logits, G.d_tgt, G.dlogits, G.d_loss, N, G.V, 0, denom, g_attr_w);
     float h_loss = 0.0f;
     CUDA_CHECK(cudaMemcpy(&h_loss, G.d_loss, sizeof(float), cudaMemcpyDeviceToHost));
     return h_loss / 0.69314718f;
