@@ -1,0 +1,80 @@
+BPE Corpus: ..\data\cosmic_omni_v6_train.txt | train=18.99M toks (1.90 chars/tok) | val=0.58M toks | vocab=6144 | prep=0.21s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off)
+=============================================================================
+COSMIC v0.7 [50M | Dense] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.90 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in pinned RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=1.0e-3->4.0e-5)
+  Shape: L=10 | D=640 | F_exp=1920 | KN_D=128 | Batch=16x512x1 (8192 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (17.6 MB codes + 1.1 MB scales, 20 palettes) | INT8 masters in pinned RAM (35.2 MB)
+Total Params: 58671360 (58.67M) | Active/Tok: 58.67M | Cosmic Opt v4: 59.45 MB (1.06 B/p) | VRAM: 2480.5 MB (2.42 GB)
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== 0. knowledge.rs Kernel Self-Test (CUDA vs CPU reference) ===
+  [PASS] INDUCTION (fixed)  | recalls=7995 | max fwd err=1.95e-3 | max bwd err=2.38e-7 | failed checks=0
+  [PASS] LEGACY (pre-fix)   | recalls=8000 | max fwd err=1.95e-3 | max bwd err=1.19e-7 | failed checks=0
+  [PASS] PACKING RESETS     | packed row vs one example per row: max err=2.11e-8 | without resets=5.20e0 (leak visible) | WIPEs=3 | failed checks=0
+  [PASS] 4-BIT MOMENTUM     | unbiased rounding (16,384 values x 4,096 seeds): max |z| = 3.89, RMS z = 1.011 (unbiased: < 6, ~1) | level + checkpoint round trips | failed checks=0
+  [PASS] OPTIMIZER OVERLAP  | serial vs overlapped update: 0 differing bytes (largest tensor in 2 chunks) | failed checks=0
+  [PASS] COSMIC QUANTIZATION | dequant vs CPU reference: 0 mismatches | codes vs nearest palette value (start-up + after a real update moving 928613 masters): 0 mismatches | CQ vs INT8 master rel RMSE=0.0927 | failed checks=0
+
+=== 1. Strict Causality QA (Rust -> CUDA FFI) ===
+  [QA PASS] Cosmic v0.7 [50m | Dense] GPU: past_diff=0.00e0, future_diff=3.3346
+
+=== 2. 300s Live Training Sprint [50M | Dense] (offset=0.0m -> total=5.0m) ===
+  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss (44999 train / 1264 val examples)
+  [PACKING] several examples per training row, every state reset at each example start (evals stay one example per row)
+  [EVAL] initial / final / 4-bit evals score 256 fixed val examples; running evals score the first 24 of them
+  [t=0.00m] initial val_BPT = 12.8160 | equiv val_BPC = 6.7335
+  [Cosmic v0.7 50m] t= 0.50m | step= 153 | lr=1.00e-3 |  41717 tok/s (  79401 chars/s!) | real 37567 tok/s (90.1% of rows) | tr_BPC=1.2527 | val_BPC=1.0802 | recalls=8695K | WIPEs=0
+  [Cosmic v0.7 50m] t= 1.00m | step= 305 | lr=1.00e-3 |  41642 tok/s (  79259 chars/s!) | real 37640 tok/s (90.4% of rows) | tr_BPC=0.7392 | val_BPC=0.2762 | recalls=17319K | WIPEs=0
+  [Cosmic v0.7 50m] t= 1.50m | step= 458 | lr=1.00e-3 |  41624 tok/s (  79224 chars/s!) | real 37700 tok/s (90.6% of rows) | tr_BPC=0.1776 | val_BPC=0.1879 | recalls=25999K | WIPEs=9
+  [Cosmic v0.7 50m] t= 2.00m | step= 610 | lr=1.00e-3 |  41610 tok/s (  79198 chars/s!) | real 37681 tok/s (90.6% of rows) | tr_BPC=0.1663 | val_BPC=0.1435 | recalls=34642K | WIPEs=169
+  [Cosmic v0.7 50m] t= 2.50m | step= 762 | lr=1.00e-3 |  41604 tok/s (  79186 chars/s!) | real 37636 tok/s (90.5% of rows) | tr_BPC=0.1447 | val_BPC=0.1314 | recalls=43289K | WIPEs=713
+  [Cosmic v0.7 50m] t= 3.00m | step= 915 | lr=1.00e-3 |  41598 tok/s (  79174 chars/s!) | real 37639 tok/s (90.5% of rows) | tr_BPC=0.2410 | val_BPC=0.1155 | recalls=51971K | WIPEs=1802
+  [Cosmic v0.7 50m] t= 3.50m | step=1067 | lr=1.00e-3 |  41595 tok/s (  79168 chars/s!) | real 37636 tok/s (90.5% of rows) | tr_BPC=0.1112 | val_BPC=0.1116 | recalls=60604K | WIPEs=3661
+  [Cosmic v0.7 50m] t= 4.00m | step=1219 | lr=7.61e-4 |  41592 tok/s (  79162 chars/s!) | real 37653 tok/s (90.5% of rows) | tr_BPC=0.0957 | val_BPC=0.0992 | recalls=69225K | WIPEs=6126
+  [Cosmic v0.7 50m] t= 4.50m | step=1371 | lr=2.82e-4 |  41592 tok/s (  79162 chars/s!) | real 37648 tok/s (90.5% of rows) | tr_BPC=0.3264 | val_BPC=0.0875 | recalls=77842K | WIPEs=8785
+  [Cosmic v0.7 50m] t= 5.00m | step=1524 | lr=4.00e-5 |  41589 tok/s (  79157 chars/s!) | real 37655 tok/s (90.5% of rows) | tr_BPC=0.0769 | val_BPC=0.0758 | recalls=86517K | WIPEs=11261
+
+>>> [Cosmic v0.7 50M | Dense] DONE @ 5.00m | 1524 steps | 12.48M toks (41577 tok/s = 79134 chars/s!) | FINAL val_BPC = 0.1646 | VRAM = 2480.5 MB (2.42 GB)
+  [REAL TOKENS] 11.30M non-padding tokens trained = 37644 real tok/s (90.5% of row positions) | packed
+
+=== 3. Cosmic v0.7 [50M | Dense] Live Unseen Completions ===
+
+[Sample 1]
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Start <think>
+After receiving 3 more: 11 + 22 = 59.
+After giving aw: 1 + 4 = 31.
+</think>
+Leo has 59 apples now.
+
+
+[Sample 2]
+User: Why is the sky blue during the day?
+Assistant: Sunlight contains all colors of the visible spectrum. Shorter blue wavelengths scatter much more strongly off nitrogen and oxygen molecules in Earth's atmosphere (Rayleigh scattering) than longer red 
+
+[Sample 3]
+User: Write a Three.js snippet that creates a spinning cyan cube with OrbitControls and a directional light.
+Assistant: <think>
+A  not pand a new OrbitControls(camera, renderer.domElement);
+</think>
+```javascript
+function * as THREE from 'three';
+ {
+  const count = 2000;
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i
+
+[Sample 4]
+User: Write a Python function to check if a string is a palindrome.
+Assistant: ```python
+def is_prime(number):
+    if number < 0:
+        return False
+    if n == 0:
+        return False
+    if n % 2 == 0:
+        return False
+   

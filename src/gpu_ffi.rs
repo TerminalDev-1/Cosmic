@@ -77,7 +77,7 @@ extern "C" {
     /// Packed row vs one-example-per-row equality test of every state kernel; returns failed checks.
     /// out_err[0] = worst mismatch with resets, out_err[1] = mismatch without resets (must be large).
     pub fn cosmic_gpu_pack_selftest(out_err: *mut f32, out_wipes: *mut i32) -> i32;
-    /// Space Quantization (--sq) switch and palette re-fit interval in optimizer steps (-1 = keep). Before init.
+    /// Cosmic Quantization (--cq, formerly Space Quantization --sq) switch and palette re-fit interval in optimizer steps (-1 = keep). Before init.
     pub fn cosmic_gpu_set_sq(on: i32, refit: i32);
     /// SQ self-test (palettes, dequant vs CPU, codes vs nearest palette value, RMSE); returns failed checks.
     pub fn cosmic_gpu_sq_selftest(out_dq_bad: *mut i64, out_code_bad: *mut i64, out_rel_rmse: *mut f64, out_moved: *mut i32) -> i32;

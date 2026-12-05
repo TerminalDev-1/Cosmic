@@ -92,10 +92,25 @@ static SLOTS_S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 // --pack: sequence packing in --aligned training (several examples per row, every carried state reset at each
 // example start). Evals stay one example per row, so val numbers remain comparable with unpacked runs.
 static PACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// --sq: Space Quantization (4-bit palette experts on the GPU, INT8 masters in pinned RAM).
-static SQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// --cq (alias --sq): Cosmic Quantization (4-bit learned-palette FFN/expert codes on the GPU, INT8 masters in pinned RAM). On by default.
+static CQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// --sq-refit N: optimizer steps between palette re-fits (0 = only at start-up / load).
-static SQ_REFIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(100);
+static NO_CQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// True when a checkpoint file stores FFN/expert weights in the Block-64 INT8 layout (CSM7 / CSK7 / CSV3).
+fn ckpt_is_int8_layout(path: &str) -> bool {
+    use std::io::Read;
+    let mut m = [0u8; 4];
+    match std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut m)) {
+        Ok(()) => matches!(u32::from_le_bytes(m), 0x43534D37 | 0x43534B37 | 0x43535633),
+        Err(_) => true, // let the loader report the missing file
+    }
+}
+/// Default expert count (Top-2) of the big Sparse MoE presets, 0 for every other preset.
+/// One (layer, expert) pair = 3 x 1536 x 1792 = 8.26M params; trunk ~0.17B.
+fn big_moe_experts(preset: &str) -> usize {
+    match preset { "2b" => 16, "3b" => 22, "4b" => 24, "5b" => 24, "6b" => 30, _ => 0 }
+}
+static CQ_REFIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(100);
 
 /// Fills one row with whole examples back to back (packing). `pending` keeps examples that did not fit, so they
 /// open the next row: every drawn example is trained, none is dropped or truncated (except one longer than the
@@ -190,19 +205,44 @@ fn run_gpu_mode(
         "800m" => (22usize, 1792usize, 4992usize, 128usize,  4usize,  512usize, 4.5e-4f32, 2.0e-5f32),
         "900m" => (22usize, 1920usize, 5120usize, 128usize,  4usize,  512usize, 4.2e-4f32, 2.0e-5f32),
         "1b"   => (22usize, 2048usize, 5376usize, 128usize,  4usize,  512usize, 4.0e-4f32, 2.0e-5f32),
+        // Big Sparse MoE ladder (2026-12-05): same D/F trunk as 4b, size set by L and the default expert count
+        // (see big_moe_experts). They default to CQ + 4-bit momentum + INT8 masters in pinned RAM.
+        "2b"   => (14usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
+        "3b"   => (16usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         "4b"   => (20usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
+        "5b"   => (24usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
+        "6b"   => (24usize, 1536usize, 3584usize, 128usize,  4usize,  512usize, 6.0e-4f32, 2.0e-5f32),
         other  => panic!(
-            "Unknown --preset '{}'. Valid presets: 1m, 5m, 10m, 15m, 25m, 50m, 75m, 100m, 200m, 300m, 400m, 500m, 600m, 700m, 800m, 900m, 1b, 4b",
+            "Unknown --preset '{}'. Valid presets: 1m, 5m, 10m, 15m, 25m, 50m, 75m, 100m, 200m, 300m, 400m, 500m, 600m, 700m, 800m, 900m, 1b, 2b, 3b, 4b, 5b, 6b",
             other
         ),
     };
-    // For --preset 4b, default to 24E/Top-2 (~4.13B total, ~499M active) + Block-64 INT8 weights + Pinned-RAM Opt!
+    // Big presets (2b..6b) default to their expert count (Top-2) + Block-64 INT8 weights + Pinned-RAM Opt + CQ.
     let b = match BATCH_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => b_preset, v => v };
     let t = match SEQ_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) { 0 => t_preset, v => v };
-    let e = if preset == "4b" && num_experts <= 1 { 24 } else { num_experts.max(1) };
+    let big = big_moe_experts(preset);
+    let e = if big > 0 && num_experts <= 1 { big } else { num_experts.max(1) };
     let k = if e > 1 { top_k.clamp(1, e) } else { 1 };
-    let use_int8_w = use_int8_w_flag || preset == "4b";
-    let use_pinned_opt = use_pinned_opt_flag || preset == "4b";
+    // Cosmic Quantization (CQ) is on by default for every preset: FFN / expert weights train as 4-bit learned-palette
+    // codes on the GPU with INT8 masters in pinned RAM (needs the INT8 weight layout + pinned-RAM optimizer, so those
+    // turn on with it). Off with --no-cq, or automatically when resuming a BF16-weight checkpoint (CSM6/CSK6/CSV2),
+    // which cannot load into the INT8 layout. The big presets (2b..6b) also force 4-bit momentum: CQ masters + INT8
+    // momentum overflow gpupc's 16 GB RAM from ~4B up.
+    let resume_bf16 = !resume_path.is_empty() && !ckpt_is_int8_layout(resume_path);
+    let cq_on = !NO_CQ.load(std::sync::atomic::Ordering::Relaxed) && !resume_bf16;
+    if resume_bf16 && CQ.load(std::sync::atomic::Ordering::Relaxed) {
+        panic!("--cq cannot resume {}: it is a BF16-weight checkpoint (CQ needs the INT8 layout: CSM7/CSK7/CSV3)", resume_path);
+    }
+    if resume_bf16 { println!("[CQ] off: {} is a BF16-weight checkpoint", resume_path); }
+    if cq_on {
+        if !CQ.load(std::sync::atomic::Ordering::Relaxed) {
+            println!("[CQ] Cosmic Quantization on by default (--no-cq to turn off){}", if big > 0 { " + 4-bit momentum" } else { "" });
+        }
+        CQ.store(true, std::sync::atomic::Ordering::Relaxed);
+        if big > 0 { unsafe { gpu_ffi::cosmic_gpu_set_m4(1); } }
+    }
+    let use_int8_w = use_int8_w_flag || big > 0 || cq_on;
+    let use_pinned_opt = use_pinned_opt_flag || big > 0 || cq_on;
     // For Active-Brain Sparse MoE, each expert has F_exp = F_base / top_k (64-aligned)
     // so ACTIVE compute per token matches the base preset while TOTAL brain scales by ~E / top_k!
     let f = if e > 1 {
@@ -219,8 +259,8 @@ fn run_gpu_mode(
     let tok_mode = if bpe.is_some() { format!("BPE-{} ({:.2} chars/tok)", vocab_size, chars_per_tok) } else { format!("RawChar-{}", vocab_size) };
     let moe_tag = if e > 1 { format!("Sparse MoE {}E/Top-{}", e, k) } else { "Dense".to_string() };
 
-    let sq_on = SQ.load(std::sync::atomic::Ordering::Relaxed);
-    let w_tag = if sq_on { "SQ 4-bit palette experts (0.53 B/p GPU) + INT8 masters in pinned RAM" }
+    let cq_flag = CQ.load(std::sync::atomic::Ordering::Relaxed);
+    let w_tag = if cq_flag { "Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM" }
         else if use_int8_w { "Block-64 INT8-SR Weights (1.03 B/p)" } else { "BF16-SR Weights (2.00 B/p)" };
     let opt_loc = if use_pinned_opt { "Pinned-RAM" } else { "GPU-VRAM" };
     println!("=============================================================================");
@@ -236,7 +276,7 @@ fn run_gpu_mode(
     if slots_m > 0 {
         println!("  Cosmic Attention: {} memory slots x {} per layer (read & written by content, zero token-to-token attention)", slots_m, slots_s);
     }
-    unsafe { gpu_ffi::cosmic_gpu_set_sq(if sq_on { 1 } else { 0 }, SQ_REFIT.load(std::sync::atomic::Ordering::Relaxed)); }
+    unsafe { gpu_ffi::cosmic_gpu_set_sq(if cq_flag { 1 } else { 0 }, CQ_REFIT.load(std::sync::atomic::Ordering::Relaxed)); }
     let n_params = unsafe {
         gpu_ffi::cosmic_gpu_init(
             vocab_size as i32, b as i32, t as i32,
@@ -427,10 +467,10 @@ fn run_gpu_mode(
         }
         sum / (batches as f32)
     };
-    // SQ: share of (layer, token) top-k expert sets that match between the SQ experts and their INT8 masters,
+    // CQ: share of (layer, token) top-k expert sets that match between the CQ experts and their INT8 masters,
     // over the first `examples` fixed eval examples (diagnostic; a sudden collapse would flag a bug).
     let route_agreement = |examples: usize, idx_buf: &mut [u16], tgt_buf: &mut [u16]| {
-        if !sq_on || e <= 1 { return; }
+        if !cq_flag || e <= 1 { return; }
         let mut vrng = Rng::new(999);
         let pool = if use_sft && !sft_val.is_empty() { sft_val.len() } else { usize::MAX };
         let want = examples.min(pool);
@@ -452,8 +492,8 @@ fn run_gpu_mode(
             m_all += m; t_all += tt;
         }
         let pct = 100.0 * m_all as f64 / (t_all.max(1) as f64);
-        // Diagnostic only (the >= 99% gate was dropped 2026-12-05): SQ is judged on val BPC vs INT8 and benchmarks.
-        println!("  [SQ] routing agreement vs INT8 masters (diagnostic): {:.2}% ({} / {} layer-token top-{} sets, {} batches)",
+        // Diagnostic only (the >= 99% gate was dropped 2026-12-05): CQ is judged on val BPC vs INT8 and benchmarks.
+        println!("  [CQ] routing agreement vs INT8 masters (diagnostic): {:.2}% ({} / {} layer-token top-{} sets, {} batches)",
             pct, m_all, t_all, k, batches);
     };
     if use_sft {
@@ -710,14 +750,14 @@ fn run_knowledge_selftest() {
             assert!(fails == 0, "optimizer overlap self-test FAILED");
         }
     }
-    if SQ.load(std::sync::atomic::Ordering::Relaxed) {
+    if CQ.load(std::sync::atomic::Ordering::Relaxed) {
         let (mut dq, mut cb, mut rr, mut mv) = (0i64, 0i64, 0.0f64, 0i32);
         let fails = unsafe { gpu_ffi::cosmic_gpu_sq_selftest(&mut dq, &mut cb, &mut rr, &mut mv) };
         println!(
-            "  [{}] SPACE QUANTIZATION | dequant vs CPU reference: {} mismatches | codes vs nearest palette value (start-up + after a real update moving {} masters): {} mismatches | SQ vs INT8 master rel RMSE={:.4} | failed checks={}",
+            "  [{}] COSMIC QUANTIZATION | dequant vs CPU reference: {} mismatches | codes vs nearest palette value (start-up + after a real update moving {} masters): {} mismatches | CQ vs INT8 master rel RMSE={:.4} | failed checks={}",
             if fails == 0 { "PASS" } else { "FAIL" }, dq, mv, cb, rr, fails
         );
-        assert!(fails == 0, "Space Quantization self-test FAILED");
+        assert!(fails == 0, "Cosmic Quantization self-test FAILED");
     }
     let m = SLOTS_M.load(std::sync::atomic::Ordering::Relaxed);
     if m > 0 {
@@ -861,12 +901,18 @@ fn main() {
     PACK.store(args.iter().any(|a| a == "--pack"), std::sync::atomic::Ordering::Relaxed);
     #[cfg(feature = "gpu")]
     if args.iter().any(|a| a == "--no-opt-overlap") { unsafe { gpu_ffi::cosmic_gpu_set_opt_overlap(0); } }
+    #[cfg(feature = "gpu")]
     if args.iter().any(|a| a == "--no-moe-async") { unsafe { gpu_ffi::cosmic_gpu_set_moe_async(0); } }
     #[cfg(feature = "gpu")]
-    if args.iter().any(|a| a == "--sq") {
-        SQ.store(true, std::sync::atomic::Ordering::Relaxed);
-        println!("[SQ] Space Quantization: experts trained as 4-bit learned-palette codes on the GPU, INT8 masters in pinned RAM");
+    // --sq / --no-sq / --sq-refit: old Space Quantization names, kept as aliases so earlier scripts still run.
+    if args.iter().any(|a| a == "--cq" || a == "--sq") {
+        CQ.store(true, std::sync::atomic::Ordering::Relaxed);
+        println!("[CQ] Cosmic Quantization: FFN/expert weights trained as 4-bit learned-palette codes on the GPU, INT8 masters in pinned RAM");
     }
+    if args.iter().any(|a| a == "--no-cq" || a == "--no-sq") {
+        NO_CQ.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(feature = "gpu")]
     if args.iter().any(|a| a == "--opt4") {
         unsafe { gpu_ffi::cosmic_gpu_set_m4(1); }
         println!("[OPT4] Cosmic Optimizer v4 momentum stored at 4 bits (sign + (k/7)^2 levels, stochastic rounding)");
@@ -890,7 +936,7 @@ fn main() {
     let mut i = 1usize;
     while i < args.len() {
         if args[i] == "--gpu" || args[i] == "--bpe" || args[i] == "--infer" || args[i] == "--int8-weights" || args[i] == "--pinned-opt" || args[i] == "--sft" || args[i] == "--aligned"
-            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" || args[i] == "--pack" || args[i] == "--no-opt-overlap" || args[i] == "--opt4" || args[i] == "--no-moe-async" || args[i] == "--sq" {
+            || args[i] == "--kn-legacy" || args[i] == "--kn-upgrade" || args[i] == "--needle" || args[i] == "--pack" || args[i] == "--no-opt-overlap" || args[i] == "--opt4" || args[i] == "--no-moe-async" || args[i] == "--sq" || args[i] == "--no-sq" || args[i] == "--cq" || args[i] == "--no-cq" {
             i += 1;
         } else if args[i] == "--preset" && i + 1 < args.len() {
             preset = args[i + 1].to_lowercase();
@@ -961,8 +1007,8 @@ fn main() {
             let tv: f32 = args[i + 1].parse().unwrap_or(0.25);
             TEMP_BITS.store(tv.max(1e-4).to_bits(), std::sync::atomic::Ordering::Relaxed);
             i += 2;
-        } else if args[i] == "--sq-refit" && i + 1 < args.len() {
-            SQ_REFIT.store(args[i + 1].parse().unwrap_or(100), std::sync::atomic::Ordering::Relaxed);
+        } else if (args[i] == "--cq-refit" || args[i] == "--sq-refit") && i + 1 < args.len() {
+            CQ_REFIT.store(args[i + 1].parse().unwrap_or(100), std::sync::atomic::Ordering::Relaxed);
             i += 2;
         } else if args[i] == "--max-tokens" && i + 1 < args.len() {
             max_gen_tokens = args[i + 1].parse().unwrap_or(240);

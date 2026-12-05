@@ -1132,7 +1132,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
 ) {
     // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
     // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
-    // sq_codes / sq_lut (Space Quantization, else NULL): w_i8 is the INT8 master (staged from pinned RAM);
+    // sq_codes / sq_lut (Cosmic Quantization, else NULL): w_i8 is the INT8 master (staged from pinned RAM);
     // after the update its 4-bit palette code (lut[q + 128]) is written to the GPU copy, two codes per byte.
     size_t blk_id = (size_t)blockIdx.x;
     int tid = threadIdx.x; // 0 .. 63
@@ -1230,7 +1230,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     }
 }
 
-// Space Quantization (SQ): expert weight = palette[code] * block scale. The palette (16 values in [-1, 1],
+// Cosmic Quantization (CQ, formerly Cosmic Quantization / SQ; code identifiers keep the sq_ prefix): expert weight = palette[code] * block scale. The palette (16 values in [-1, 1],
 // learned per expert tensor by Lloyd-Max on the INT8 masters) is shared by the whole tensor, the FP16 scale is
 // the master's block-64 absmax, so the GPU copy costs 4 bits + 2/64 bytes = 0.53 B/param (INT8: 1.03 B/param).
 __global__ void sq_dequant_kernel(const uint8_t* __restrict__ codes, const __half* __restrict__ scale,
@@ -1285,6 +1285,7 @@ typedef struct {
     // 1. Compact Weights (BF16 OR Block-64 INT8-SR) + Cosmic Optimizer v4 (GPU OR Pinned RAM!)
     __nv_bfloat16 *params_bf16;
     int8_t *params_i8;
+    int sq_master_pageable;   // CQ masters fell back to pageable RAM (page-locked budget full)
     __half *w_scale;
     __nv_bfloat16 *w_stage_bf16;   // Reusable single-tensor BF16 staging buffer (used when use_int8_w=1)
     __nv_bfloat16 *w_stage2_bf16;  // Tiny 5*D staging buffer for emb_conv5
@@ -1358,7 +1359,7 @@ typedef struct {
     // Used by every kernel that carries state along the sequence, only while pack_on = 1.
     uint16_t *d_lpos;
     int pack_on;
-    // Space Quantization (--sq): experts on the GPU as 4-bit palette codes + the FP16 block scales (w_scale);
+    // Cosmic Quantization (--cq): experts on the GPU as 4-bit palette codes + the FP16 block scales (w_scale);
     // the INT8 masters (params_i8) live in pinned RAM and cross PCIe only for the last micro-step's update.
     int use_sq, sq_ntens;
     uint8_t *sq_codes;   // GPU, expert_params / 2 bytes
@@ -1370,7 +1371,7 @@ typedef struct {
 static CosmicV6Engine G;
 #define LPOS() ((const uint16_t*)(G.pack_on ? G.d_lpos : NULL))
 
-static int g_sq = 0, g_sq_refit = 100; // --sq, --sq-refit N (optimizer steps between palette re-fits; 0 = never)
+static int g_sq = 0, g_sq_refit = 100; // --cq, --cq-refit N (aliases --sq, --sq-refit) (optimizer steps between palette re-fits; 0 = never)
 static int g_sq_master_fwd = 0;        // forward from the INT8 masters instead of the SQ codes (routing agreement)
 static int* g_route_cap = NULL;        // when set, forward_layer copies each layer's top-k expert ids here
 // Expert tensor id: tensors are registered (layer, expert) major, gate/up (D x 2F) then down (F x D)
@@ -1692,7 +1693,7 @@ static void forward_pass(int B, int T, const uint16_t* d_idx, int track_stats, i
 }
 
 // ---------------------------------------------------------------------------
-// Space Quantization host side: per-tensor palette fit (Lloyd-Max on the INT8 master histogram) + re-encode
+// Cosmic Quantization host side: per-tensor palette fit (Lloyd-Max on the INT8 master histogram) + re-encode
 // ---------------------------------------------------------------------------
 struct SqTensor { size_t off, blk, cnt; };
 static std::vector<SqTensor> g_sq_tens; // index = sq_tid(off)
@@ -1797,7 +1798,11 @@ EXPORT void cosmic_gpu_free(void) {
     if (G.sl_cbuf)  { cudaFree(G.sl_cbuf);  G.sl_cbuf = NULL; }
     if (G.sl_r_bf16){ cudaFree(G.sl_r_bf16);G.sl_r_bf16 = NULL; }
     if (G.params_bf16) { cudaFree(G.params_bf16); G.params_bf16 = NULL; }
-    if (G.params_i8) { if (G.use_sq) cudaFreeHost(G.params_i8); else cudaFree(G.params_i8); G.params_i8 = NULL; }
+    if (G.params_i8) {
+        if (G.use_sq) { if (G.sq_master_pageable) free(G.params_i8); else cudaFreeHost(G.params_i8); }
+        else cudaFree(G.params_i8);
+        G.params_i8 = NULL; G.sq_master_pageable = 0;
+    }
     if (G.sq_codes) { cudaFree(G.sq_codes); G.sq_codes = NULL; }
     if (G.sq_pal) { cudaFree(G.sq_pal); G.sq_pal = NULL; }
     if (G.sq_lut) { cudaFree(G.sq_lut); G.sq_lut = NULL; }
@@ -1874,9 +1879,9 @@ EXPORT uint64_t cosmic_gpu_init(
     G.use_pinned_opt = use_pinned_opt ? 1 : 0;
     G.use_sq = g_sq;
     if (G.use_sq && (!G.use_int8_w || !G.use_pinned_opt)) {
-        fprintf(stderr, "[FATAL] --sq needs --int8-weights and --pinned-opt (the 4b preset has both)\n"); exit(1);
+        fprintf(stderr, "[FATAL] --cq needs --int8-weights and --pinned-opt (on by default with CQ)\n"); exit(1);
     }
-    if (G.use_sq && (D % VOPT_BLK || F % VOPT_BLK)) { fprintf(stderr, "[FATAL] --sq needs D and F to be multiples of 64\n"); exit(1); }
+    if (G.use_sq && (D % VOPT_BLK || F % VOPT_BLK)) { fprintf(stderr, "[FATAL] --cq needs D and F to be multiples of 64\n"); exit(1); }
     int N = B * T;
     CUBLAS_CHECK(cublasCreate(&G.cublas));
     CUBLAS_CHECK(cublasSetMathMode(G.cublas, CUBLAS_DEFAULT_MATH));
@@ -1932,8 +1937,7 @@ EXPORT uint64_t cosmic_gpu_init(
     // 1. Allocate Weights: Hybrid BF16 Trunk + Block-64 INT8-SR Experts (1.03 B/p on ~96% of 4B!)
     if (G.use_int8_w) {
         CUDA_CHECK(cudaMalloc(&G.params_bf16,   G.trunk_params * sizeof(__nv_bfloat16)));
-        if (G.use_sq) { // masters in pinned RAM, 4-bit codes + palettes on the GPU
-            CUDA_CHECK(cudaMallocHost(&G.params_i8, G.expert_params * sizeof(int8_t)));
+        if (G.use_sq) { // 4-bit codes + palettes on the GPU; the INT8 masters are allocated after the momentum
             CUDA_CHECK(cudaMalloc(&G.sq_codes, G.expert_params / 2 + 1));
             CUDA_CHECK(cudaMalloc(&G.sq_pal,   (size_t)G.sq_ntens * 16 * sizeof(float)));
             CUDA_CHECK(cudaMalloc(&G.sq_lut,   (size_t)G.sq_ntens * 256));
@@ -1964,6 +1968,20 @@ EXPORT uint64_t cosmic_gpu_init(
             CUDA_CHECK(cudaEventCreateWithFlags(&G.ev_free[k], cudaEventDisableTiming));
         }
         G.opt_slot = 0;
+        // CQ masters: pinned RAM if the page-locked budget allows (Windows lets CUDA lock only ~half of physical
+        // RAM, ~7.5 GB on gpupc), else ordinary pageable RAM. Masters only cross PCIe on the last micro-step and
+        // every access is a host-side copy (never a zero-copy kernel read), so pageable works, just with less
+        // copy/compute overlap. Momentum (touched every micro-step) gets the pinned budget first.
+        if (G.use_sq) {
+            size_t mbytes = G.expert_params * sizeof(int8_t);
+            if (cudaMallocHost(&G.params_i8, mbytes) != cudaSuccess) {
+                cudaGetLastError();
+                G.params_i8 = (int8_t*)malloc(mbytes);
+                if (!G.params_i8) { fprintf(stderr, "[FATAL] cannot allocate %.1f MB of CQ masters\n", mbytes / 1048576.0); exit(1); }
+                G.sq_master_pageable = 1;
+                printf("  [CQ] page-locked RAM budget full: INT8 masters (%.1f MB) in pageable RAM (slower last micro-step)\n", mbytes / 1048576.0);
+            }
+        }
         CUDA_CHECK(cudaMalloc(&G.opt_m_scale_dev, G.max_w_blks * sizeof(__half)));
         CUDA_CHECK(cudaMalloc(&G.opt_v_rms_dev,   G.max_w_blks * sizeof(__half)));
     } else {
@@ -2025,8 +2043,9 @@ EXPORT uint64_t cosmic_gpu_init(
     free(hc);
     if (G.use_sq) {
         sq_refresh_all();
-        printf("  [SQ] Space Quantization: experts on the GPU as 4-bit palette codes (%.1f MB codes + %.1f MB scales, %d palettes) | INT8 masters in pinned RAM (%.1f MB)\n",
-            (G.expert_params / 2) / 1048576.0, G.expert_blocks * 2 / 1048576.0, G.sq_ntens, G.expert_params / 1048576.0);
+        printf("  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (%.1f MB codes + %.1f MB scales, %d palettes) | INT8 masters in %s RAM (%.1f MB)\n",
+            (G.expert_params / 2) / 1048576.0, G.expert_blocks * 2 / 1048576.0, G.sq_ntens,
+            G.sq_master_pageable ? "pageable" : "pinned", G.expert_params / 1048576.0);
         fflush(stdout);
     }
 
@@ -3086,7 +3105,7 @@ static inline uint16_t f32_to_bf16_bits(float f) {
 }
 
 // ---------------------------------------------------------------------------
-// Space Quantization (--sq) exports: switch, self-test, routing agreement
+// Cosmic Quantization (--cq) exports: switch, self-test, routing agreement
 // ---------------------------------------------------------------------------
 EXPORT void cosmic_gpu_set_sq(int on, int refit) { g_sq = on ? 1 : 0; if (refit >= 0) g_sq_refit = refit; } // before init
 

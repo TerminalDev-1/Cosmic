@@ -12,6 +12,6 @@ set A4B=--gpu --bpe --vocab 6144 --preset 4b --accum 4 --opt4 --aligned --pack -
 
 .\target\release\cosmic.exe %A50% %V6% 300 > sq_50m_int8.log 2>&1
 .\target\release\cosmic.exe %A50% --sq %V6% 300 > sq_50m_sq.log 2>&1
-.\target\release\cosmic.exe %A4B% %V6% 600 > sq_4b_int8.log 2>&1
+.\target\release\cosmic.exe %A4B% --no-sq %V6% 600 > sq_4b_int8.log 2>&1
 .\target\release\cosmic.exe %A4B% --sq %V6% 600 > sq_4b_sq.log 2>&1
 echo DONE> sq_done.txt

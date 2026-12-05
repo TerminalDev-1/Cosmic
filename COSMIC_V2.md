@@ -135,7 +135,7 @@ Implementation QA: CUDA kernels vs CPU reference `6.6e-8`, gradients vs finite d
 
 ## Throughput plan (approved 2026-12-04)
 
-> **Update 2026-12-05 (Talmeez): the "same or less VRAM" rule below is scrapped.** VRAM freed by these steps (SQ: -1.84 GB on
+> **Update 2026-12-05 (Talmeez): the "same or less VRAM" rule below is scrapped.** VRAM freed by these steps (CQ: -1.84 GB on
 > the 4B) may now be spent on speed (bigger batches) or on a bigger model. The 8 GB card is the only ceiling.
 
 Goal: more useful tokens per hour on the same GPU with **the same or less VRAM** (free VRAM is never spent to buy
@@ -148,9 +148,9 @@ step below states its VRAM effect. Steps run in this order; each gets an A/B or 
 | 1 | **Sequence packing** | Put several examples back-to-back in each `--aligned` row, resetting all carried state at each boundary (memory recurrence, `knowledge.rs` lookup, slots, embedding conv) so each example still starts at t = 0. Rows today are mostly padding: real tokens fill `78.9%` of 512-token rows, `59.0%` of 768, `44.4%` of 1,024 (the 4B setting) | ~0 (one boundary flag per token) |
 | 2 | **Cut optimizer PCIe traffic** | Overlap host transfers with compute, skip experts no token routed to, smaller momentum | neutral or lower |
 | 3 | **MoE without host syncs** | Route on the GPU and run experts as grouped GEMMs instead of per-expert launches that wait on the CPU | neutral |
-| 4 | **Space Quantization (SQ)** | See below | **lower** (expert weights halved) |
+| 4 | **Cosmic Quantization (CQ)** | See below | **lower** (expert weights halved) |
 
-### Space Quantization (SQ)
+### Cosmic Quantization (CQ)
 
 A quantization scheme built for Cosmic only, from parts Cosmic already has:
 
@@ -168,7 +168,7 @@ A quantization scheme built for Cosmic only, from parts Cosmic already has:
 
 Expert weight memory on the GPU:
 
-| Model | INT8 experts (today) | SQ 4-bit experts |
+| Model | INT8 experts (today) | CQ 4-bit experts |
 | :--- | :---: | :---: |
 | 4.13B MoE | ~3.8 GB | ~1.9 GB |
 | ~6B MoE | ~5.8 GB (does not fit with activations) | ~2.9 GB |
@@ -177,7 +177,7 @@ Host RAM is the constraint to watch (gpupc has 16 GB): for ~6B, INT8 masters (~6
 is ~12 GB; BF16 masters would not fit. For the 4B either fits.
 
 **Gate:** A/B vs INT8 experts on the same data and wall time: val BPC, the Three.js / drill benchmarks, routing
-agreement, tok/s and VRAM. SQ ships only if quality holds.
+agreement, tok/s and VRAM. CQ ships only if quality holds.
 
 ### Step 0 result: profile of one 4B training step (2026-12-04)
 
@@ -345,7 +345,7 @@ The remaining `6.5%` idle is elsewhere (the end-of-micro-step optimizer drain, `
 Kept on by default because it is exact, simpler for later grouped-GEMM work, and removes 259 host stalls per
 micro-step at no cost.
 
-### Step 4 result: Space Quantization (2026-12-05, `--sq`, opt-in, `run_sq_ab.bat`, logs in `bench/sq_v1/`)
+### Step 4 result: Cosmic Quantization (2026-12-05, `--sq`, opt-in, `run_sq_ab.bat`, logs in `bench/sq_v1/`)
 
 **Design correction.** The spec above said "4-bit Cosmic Compression palettes (16 learned values per block of 64)".
 That format stores 16 BF16 palette values *per block*: 32 B palette + 32 B codes per 64 weights = **1.00 B/param**,
@@ -362,42 +362,90 @@ no smaller than INT8 experts (1.03 B/param). It could never halve expert VRAM. W
 - Checkpoints are unchanged (`CSK7`, INT8 masters): `--sq` runs resume any INT8 checkpoint and save checkpoints any
   INT8 run can resume.
 - Requires `--int8-weights --pinned-opt` (the 4b preset has both).
-- Start-up self-test `SPACE QUANTIZATION`: palettes sorted inside [-1, 1] and lookup table = nearest value; GPU
+- Start-up self-test `COSMIC QUANTIZATION`: palettes sorted inside [-1, 1] and lookup table = nearest value; GPU
   dequant vs CPU reference bit-identical (`0` mismatches); every code = nearest palette value to its master, at
-  start-up and after a real optimizer update (`0` mismatches); SQ vs master relative RMSE `0.09`. The
-  `OPTIMIZER OVERLAP` self-test now covers the SQ path too (serial vs overlapped, codes included: `0` bytes differ).
-- Routing agreement (`[SQ] routing agreement`, initial and final eval, first 64 fixed examples): share of
-  (layer, token) top-2 expert sets that match between the SQ model and a forward pass run from its INT8 masters.
+  start-up and after a real optimizer update (`0` mismatches); CQ vs master relative RMSE `0.09`. The
+  `OPTIMIZER OVERLAP` self-test now covers the CQ path too (serial vs overlapped, codes included: `0` bytes differ).
+- Routing agreement (`[CQ] routing agreement`, initial and final eval, first 64 fixed examples): share of
+  (layer, token) top-2 expert sets that match between the CQ model and a forward pass run from its INT8 masters.
 
 A/B, equal wall time, same seed and data, all with `--pack --opt4`, overlap and async MoE on:
 
 | Run | Experts | Final val BPC (256 fixed ex.) | Real tok/s | VRAM | Routing agreement |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | 50M MoE 8E/Top-2, from scratch, 300 s | INT8 | 0.1661 | 32,472 | 2,462 MB | - |
-| 50M MoE 8E/Top-2, from scratch, 300 s | **SQ** | **0.1640** | 32,135 (-1%) | **2,397 MB** | 85.9% -> 95.2% |
+| 50M MoE 8E/Top-2, from scratch, 300 s | **CQ** | **0.1640** | 32,135 (-1%) | **2,397 MB** | 85.9% -> 95.2% |
 | 4B from `200m`, `--lr 2e-5`, 600 s | INT8 | 0.2165 (from 0.2644) | 1,685 | 5,915 MB | - |
-| 4B from `200m`, `--lr 2e-5`, 600 s | **SQ** | 0.2187 (from 0.2654) | 1,499 (-11%) | **4,037 MB (-1.84 GB)** | 80.7% -> 79.1% |
+| 4B from `200m`, `--lr 2e-5`, 600 s | **CQ** | 0.2187 (from 0.2654) | 1,499 (-11%) | **4,037 MB (-1.84 GB)** | 80.7% -> 79.1% |
 
-(VRAM = allocated after init, same measurement for both arms. 4B pinned RAM with SQ: 3.78 GB masters + 2.22 GB
+(VRAM = allocated after init, same measurement for both arms. 4B pinned RAM with CQ: 3.78 GB masters + 2.22 GB
 `--opt4` momentum.)
 
 Honest reading:
 - **VRAM: target met.** 4B expert storage `~3.9 GB -> 2.0 GB` (1,890 MB codes + 118 MB scales), total `5.78 ->
   3.94 GB`. That headroom is what a ~6B MoE needs.
-- **Quality holds.** Quantizing the trained `200m` model straight to SQ costs `+0.001` BPC (0.2644 -> 0.2654) with
-  no training; after 10 minutes SQ is within 1% of INT8 on the 4B and ties it on the 50M (single runs each).
+- **Quality holds.** Quantizing the trained `200m` model straight to CQ costs `+0.001` BPC (0.2644 -> 0.2654) with
+  no training; after 10 minutes CQ is within 1% of INT8 on the 4B and ties it on the 50M (single runs each).
 - **Speed: -11% on the 4B** (the INT8 masters now travel 3.78 GB each way per optimizer step over PCIe), ~-1% on 50M.
 - **Routing-agreement gate (>= 99%) fails:** 95% on the 50M, 79-81% on the 4B. About one in five (layer, token)
   expert pairs differs from what the INT8 masters would pick, yet the loss is the same, so the flips are between
   near-tied experts. The gate as written measures closeness to the masters, which the model never runs; the loss
   and benchmarks are the quality test.
 - **Gate decision (Talmeez, 2026-12-05): the >= 99% routing-agreement gate is dropped.** Routing agreement stays
-  as a printed diagnostic only. SQ is judged on val BPC vs INT8 and the benchmarks.
-- **25-minute SQ stage (2026-12-05, `run_sq_stage25.bat`, log `bench/sq_v1/sq_4b_stage25.log`):** 4B `--sq` from `200m`, `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4`, WSD peak `2e-5`, `cosmic_omni_v6` (20% replay), 1,500 s: zero spikes, `1,493` real tok/s steady, `3.94 GB` VRAM, running val (24 ex.) `0.1323 -> 0.0924`, **final val `0.2654 -> 0.1991`** (256 fixed ex.; 10-min runs ended at INT8 `0.2165` / SQ `0.2187`), routing diagnostic `78.6%`. Test checkpoint on gpupc: `cosmic_v07_4b_sq_test_2026-12-05-1326.ccosmic` (v0.7 stays paused).
-- **SQ benchmarks (`run_bench_sq_test.bat`, needs `--opt4`: without it SQ masters + INT8 momentum need ~7.9 GB pinned RAM and fail on gpupc):** fast Three.js (10 prompts, temp 0.25, same scorer) `200m` code `10/10`, runs `4/10`, pass `0/10` vs SQ test code `9/10`, runs `5/10`, pass `0/10`; prompt-shuffle diagnostic on the 74 fixed drills: SQ test `0.1377 -> 0.1940` (**+41%**, `200m`: `0.3430 -> 0.3736`, +9%), so the 25-min stage on drill-heavy v6 data made the model read the prompt far more (data effect, not SQ itself).
+  as a printed diagnostic only. CQ is judged on val BPC vs INT8 and the benchmarks.
+- **25-minute CQ stage (2026-12-05, `run_sq_stage25.bat`, log `bench/sq_v1/sq_4b_stage25.log`):** 4B `--sq` from `200m`, `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4`, WSD peak `2e-5`, `cosmic_omni_v6` (20% replay), 1,500 s: zero spikes, `1,493` real tok/s steady, `3.94 GB` VRAM, running val (24 ex.) `0.1323 -> 0.0924`, **final val `0.2654 -> 0.1991`** (256 fixed ex.; 10-min runs ended at INT8 `0.2165` / CQ `0.2187`), routing diagnostic `78.6%`. Test checkpoint on gpupc: `cosmic_v07_4b_sq_test_2026-12-05-1326.ccosmic` (v0.7 stays paused).
+- **CQ benchmarks (`run_bench_sq_test.bat`, needs `--opt4`: without it CQ masters + INT8 momentum need ~7.9 GB pinned RAM and fail on gpupc):** fast Three.js (10 prompts, temp 0.25, same scorer) `200m` code `10/10`, runs `4/10`, pass `0/10` vs CQ test code `9/10`, runs `5/10`, pass `0/10`; prompt-shuffle diagnostic on the 74 fixed drills: CQ test `0.1377 -> 0.1940` (**+41%**, `200m`: `0.3430 -> 0.3736`, +9%), so the 25-min stage on drill-heavy v6 data made the model read the prompt far more (data effect, not CQ itself).
 - Status: **opt-in (`--sq`)**. The 25-minute stage and the benchmarks show quality holds; making it the 4B default is Talmeez's call.
 
 Updated order: **0b**, **1**, **2**, **2b**, **3**, **4** done.
+
+### Step 4c result: CQ on by default everywhere + the 2B -> 6B ladder (2026-12-05, logs in `bench/cq_v1/`)
+
+**Rename:** Space Quantization (SQ) is now **Cosmic Quantization (CQ)** (Talmeez, 2026-12-05). Flags `--cq`,
+`--no-cq`, `--cq-refit N`; the old `--sq`, `--no-sq`, `--sq-refit` still work as aliases. Code identifiers keep the
+`sq_` prefix. Self-test is now `COSMIC QUANTIZATION`.
+
+**Default on every model:** CQ is on unless `--no-cq` is given. It brings the INT8 weight layout and the pinned-RAM
+optimizer with it. Dense models were already covered with no new kernels: their FFN is registered as one expert
+(E = 1) in the same weight region, so it goes through the same dequant / optimizer path. The trunk (embeddings,
+lm_head, router, norms, memory) stays BF16 as before. Resuming a BF16-weight checkpoint (`CSM6`/`CSK6`/`CSV2`)
+turns CQ off automatically (they cannot load into the INT8 layout); `--cq` with such a checkpoint is an error.
+
+**A/B (`run_cq_default_ab.bat`, 50M from scratch, 300 s each, `--aligned --pack --batch 16 --seq 512`, cosmic_omni_v6,
+`--no-cq` = old default: BF16 weights + optimizer state in VRAM):**
+
+| Model | Arm | Final val BPC (256 ex.) | Real tok/s | VRAM |
+| :--- | :--- | :---: | :---: | :---: |
+| 50M Dense | `--no-cq` | 0.1643 | 39,450 | 2,574 MB |
+| 50M Dense | CQ | 0.1646 | 37,644 (-4.6%) | 2,480 MB |
+| 50M MoE 8E/Top-2 (169M) | `--no-cq` | 0.1623 | 34,134 | 2,758 MB |
+| 50M MoE 8E/Top-2 (169M) | CQ | 0.1656 (+2%) | 31,950 (-6.4%) | 2,396 MB (-13%) |
+
+Self-test passes on the dense FFN too (`0` dequant / code mismatches, rel RMSE `0.093`). Routing agreement (MoE,
+diagnostic): `94.5%` at the end. Single runs each; at 50M CQ costs a few percent of speed for a modest VRAM saving.
+It pays off at the big presets.
+
+**Big Sparse MoE ladder (`--preset 2b|3b|4b|5b|6b`):** same trunk as 4b (`D = 1536`, `F_exp = 1792`, Top-2), size set
+by layers and default expert count; all default to CQ + 4-bit momentum (`--opt4`) + INT8 masters in host RAM. Smoke
+test (`run_ladder_smoke.ps1`, from scratch, 90 s, `--aligned --pack --batch 2 --seq 1024 --accum 4`, cosmic_omni_v6):
+
+| Preset | Shape | Total params | Active / tok | VRAM | Real tok/s | QA |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `2b` | L14, 16E | 1.974B | 355M | 2.78 GB | 3,476 | pass |
+| `3b` | L16, 22E | 3.046B | 403M | 3.34 GB | 2,467 | pass |
+| `4b` | L20, 24E | 4.133B | 499M | 3.94 GB (CQ stage) | 1,493 | pass |
+| `5b` | L24, 24E | 4.955B | 596M | 4.41 GB | 1,647 | pass |
+| `6b` | L24, 30E | 6.145B | 596M | 5.00 GB | 1,336 | pass |
+
+(90-second tok/s figures include warm-up; the 4b row is from the 25-minute stage.) Every run passed causality QA
+(`past_diff = 0`) and the CQ, 4-bit momentum and optimizer-overlap self-tests.
+
+**Page-locked RAM limit:** the first 6b run died at start-up in `cudaMallocHost`. Windows lets CUDA page-lock only
+about half of physical RAM (`~7-7.5 GB` on gpupc's 16 GB, measured), and 6b needs `5.67 GB` masters + `3.30 GB`
+momentum. Fix: momentum (touched every micro-step) is allocated first; the masters try pinned RAM and fall back to
+ordinary pageable RAM (`[CQ] page-locked RAM budget full` line). Masters only cross PCIe on the last micro-step and
+every access is a host-side copy, so pageable works, with less copy/compute overlap on that micro-step. 5b still fits
+fully pinned (`~7.45 GB`).
 
 ## Open questions
 

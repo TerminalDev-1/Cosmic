@@ -1,0 +1,68 @@
+BPE Corpus: ..\data\cosmic_omni_v6_train.txt | train=18.99M toks (1.90 chars/tok) | val=0.58M toks | vocab=6144 | prep=0.21s
+=============================================================================
+COSMIC v0.7 [50M | Sparse MoE 8E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.90 chars/tok) | BF16-SR Weights (2.00 B/p) | Cosmic Opt v4 (GPU-VRAM, Accum=1, LR=5.0e-4->2.0e-5)
+  Shape: L=10 | D=640 | F_exp=960 | KN_D=128 | Batch=16x512x1 (8192 eff toks/step)
+=============================================================================
+Total Params: 169314560 (169.31M) | Active/Tok: 58.72M | Cosmic Opt v4: 171.56 MB (1.06 B/p) | VRAM: 2758.5 MB (2.69 GB)
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== 0. knowledge.rs Kernel Self-Test (CUDA vs CPU reference) ===
+  [PASS] INDUCTION (fixed)  | recalls=7995 | max fwd err=1.95e-3 | max bwd err=2.38e-7 | failed checks=0
+  [PASS] LEGACY (pre-fix)   | recalls=8000 | max fwd err=1.95e-3 | max bwd err=1.19e-7 | failed checks=0
+  [PASS] PACKING RESETS     | packed row vs one example per row: max err=1.57e-8 | without resets=5.20e0 (leak visible) | WIPEs=3 | failed checks=0
+  [PASS] 4-BIT MOMENTUM     | unbiased rounding (16,384 values x 4,096 seeds): max |z| = 3.89, RMS z = 1.011 (unbiased: < 6, ~1) | level + checkpoint round trips | failed checks=0
+
+=== 1. Strict Causality QA (Rust -> CUDA FFI) ===
+  [QA PASS] Cosmic v0.7 [50m | Sparse MoE 8E/Top-2] GPU: past_diff=0.00e0, future_diff=3.0724
+
+=== 2. 300s Live Training Sprint [50M | Sparse MoE 8E/Top-2] (offset=0.0m -> total=5.0m) ===
+  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss (44999 train / 1264 val examples)
+  [PACKING] several examples per training row, every state reset at each example start (evals stay one example per row)
+  [EVAL] initial / final / 4-bit evals score 256 fixed val examples; running evals score the first 24 of them
+  [t=0.00m] initial val_BPT = 12.5043 | equiv val_BPC = 6.5697
+  [Cosmic v0.7 50m] t= 0.50m | step= 139 | lr=5.00e-4 |  37806 tok/s (  71957 chars/s!) | real 34152 tok/s (90.3% of rows) | tr_BPC=0.6536 | val_BPC=0.5121 | recalls=7891K | WIPEs=0
+  [Cosmic v0.7 50m] t= 1.00m | step= 277 | lr=5.00e-4 |  37782 tok/s (  71912 chars/s!) | real 34150 tok/s (90.4% of rows) | tr_BPC=0.2796 | val_BPC=0.2173 | recalls=15722K | WIPEs=0
+  [Cosmic v0.7 50m] t= 1.50m | step= 415 | lr=5.00e-4 |  37760 tok/s (  71869 chars/s!) | real 34176 tok/s (90.5% of rows) | tr_BPC=0.1828 | val_BPC=0.1667 | recalls=23564K | WIPEs=0
+  [Cosmic v0.7 50m] t= 2.00m | step= 553 | lr=5.00e-4 |  37750 tok/s (  71850 chars/s!) | real 34192 tok/s (90.6% of rows) | tr_BPC=0.1150 | val_BPC=0.1402 | recalls=31390K | WIPEs=0
+  [Cosmic v0.7 50m] t= 2.50m | step= 692 | lr=5.00e-4 |  37742 tok/s (  71834 chars/s!) | real 34141 tok/s (90.5% of rows) | tr_BPC=0.4460 | val_BPC=0.1187 | recalls=39308K | WIPEs=0
+  [Cosmic v0.7 50m] t= 3.00m | step= 830 | lr=5.00e-4 |  37737 tok/s (  71825 chars/s!) | real 34139 tok/s (90.5% of rows) | tr_BPC=0.1657 | val_BPC=0.1173 | recalls=47151K | WIPEs=0
+  [Cosmic v0.7 50m] t= 3.50m | step= 968 | lr=5.00e-4 |  37732 tok/s (  71816 chars/s!) | real 34134 tok/s (90.5% of rows) | tr_BPC=0.1055 | val_BPC=0.1065 | recalls=54992K | WIPEs=0
+  [Cosmic v0.7 50m] t= 4.00m | step=1106 | lr=3.81e-4 |  37730 tok/s (  71812 chars/s!) | real 34138 tok/s (90.5% of rows) | tr_BPC=0.0946 | val_BPC=0.0920 | recalls=62829K | WIPEs=0
+  [Cosmic v0.7 50m] t= 4.50m | step=1244 | lr=1.41e-4 |  37725 tok/s (  71803 chars/s!) | real 34148 tok/s (90.5% of rows) | tr_BPC=0.0790 | val_BPC=0.0816 | recalls=70654K | WIPEs=0
+  [Cosmic v0.7 50m] t= 5.00m | step=1382 | lr=2.00e-5 |  37722 tok/s (  71797 chars/s!) | real 34146 tok/s (90.5% of rows) | tr_BPC=0.0684 | val_BPC=0.0733 | recalls=78470K | WIPEs=0
+
+>>> [Cosmic v0.7 50M | Sparse MoE 8E/Top-2] DONE @ 5.00m | 1382 steps | 11.32M toks (37709 tok/s = 71772 chars/s!) | FINAL val_BPC = 0.1623 | VRAM = 2758.5 MB (2.69 GB)
+  [REAL TOKENS] 10.25M non-padding tokens trained = 34134 real tok/s (90.5% of row positions) | packed
+
+=== 3. Cosmic v0.7 [50M | Sparse MoE 8E/Top-2] Live Unseen Completions ===
+
+[Sample 1]
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Start <think>
+After receiving 22.
+Oder 2 stay 
+ir = 2 more trunk to a = 0
+</think>
+Arie has 4 apples left.
+
+
+[Sample 2]
+User: Why is the sky blue during the day?
+Assistant: Sunlight contains all colors of the visible spectrum. Shorter blue wavelengths scatter much more strongly off nitrogen and oxygen molecules in Earth's atmosphere (Rayleigh scattering) than longer red 
+
+[Sample 3]
+User: Write a Three.js snippet that creates a spinning cyan cube with OrbitControls and a directional light.
+Assistant: <think>
+Requirements: count x cube -> BoxGeometry(1.6, 1.6, 1.6), half-height 0.8; color violive -> 0x65a30d; material car paint -> MeshPhysicalMaterial clearcoat.
+Layout: single mesh at the origin. Animation: bob
+
+[Sample 4]
+User: Write a Python function to check if a string is a palindrome.
+Assistant: <think>
+Keep only alphanumeric characters in lowercase, then compare the cleaned string against its reverse `cleaned[::-1]`.
+</think>
+```python
+def is_palindrome(s: str) -> bool:
+    cleaned = ''.join(ch.lower() for ch in s if

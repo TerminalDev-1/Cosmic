@@ -1,0 +1,65 @@
+BPE Corpus: ..\data\cosmic_omni_v6_train.txt | train=18.99M toks (1.90 chars/tok) | val=0.58M toks | vocab=6144 | prep=0.22s
+[SQ] on by default for --preset 2b (--no-sq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [2B | Sparse MoE 16E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.90 chars/tok) | SQ 4-bit palette experts (0.53 B/p GPU) + INT8 masters in pinned RAM | Cosmic Opt v4 (Pinned-RAM, Accum=4, LR=2.1e-4->7.1e-6)
+  Shape: L=14 | D=1536 | F_exp=1792 | KN_D=128 | Batch=2x1024x4 (8192 eff toks/step)
+=============================================================================
+  [SQ] Space Quantization: experts on the GPU as 4-bit palette codes (882.0 MB codes + 55.1 MB scales, 448 palettes) | INT8 masters in pinned RAM (1764.0 MB)
+Total Params: 1973554176 (1973.55M) | Active/Tok: 355.08M | Cosmic Opt v4: 1058.70 MB (0.56 B/p) | VRAM: 2842.5 MB (2.78 GB)
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== 0. knowledge.rs Kernel Self-Test (CUDA vs CPU reference) ===
+  [PASS] INDUCTION (fixed)  | recalls=7995 | max fwd err=1.95e-3 | max bwd err=2.38e-7 | failed checks=0
+  [PASS] LEGACY (pre-fix)   | recalls=8000 | max fwd err=1.95e-3 | max bwd err=1.19e-7 | failed checks=0
+  [PASS] PACKING RESETS     | packed row vs one example per row: max err=1.42e-8 | without resets=5.20e0 (leak visible) | WIPEs=3 | failed checks=0
+  [PASS] 4-BIT MOMENTUM     | unbiased rounding (16,384 values x 4,096 seeds): max |z| = 3.89, RMS z = 1.011 (unbiased: < 6, ~1) | level + checkpoint round trips | failed checks=0
+  [PASS] OPTIMIZER OVERLAP  | serial vs overlapped update: 0 differing bytes (largest tensor in 2 chunks) | failed checks=0
+  [PASS] SPACE QUANTIZATION | dequant vs CPU reference: 0 mismatches | codes vs nearest palette value (start-up + after a real update moving 2075042 masters): 0 mismatches | SQ vs INT8 master rel RMSE=0.0927 | failed checks=0
+
+=== 1. Strict Causality QA (Rust -> CUDA FFI) ===
+  [QA PASS] Cosmic v0.7 [2b | Sparse MoE 16E/Top-2] GPU: past_diff=0.00e0, future_diff=5.0186
+
+=== 2. 90s Live Training Sprint [2B | Sparse MoE 16E/Top-2] (offset=0.0m -> total=1.5m) ===
+  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss (44999 train / 1264 val examples)
+  [PACKING] several examples per training row, every state reset at each example start (evals stay one example per row)
+  [EVAL] initial / final / 4-bit evals score 64 fixed val examples; running evals score the first 24 of them
+  [t=0.00m] initial val_BPT = 12.7637 | equiv val_BPC = 6.7060
+  [SQ] routing agreement vs INT8 masters (diagnostic): 60.10% (258336 / 429856 layer-token top-2 sets, 32 batches)
+  [Cosmic v0.7 2b] t= 0.52m | step=  14 | lr=2.12e-4 |   3649 tok/s (   6945 chars/s!) | real 3271 tok/s (89.6% of rows) | tr_BPC=3.9488 | val_BPC=3.7545 | recalls=1165K | WIPEs=0
+  [Cosmic v0.7 2b] t= 1.00m | step=  28 | lr=2.12e-4 |   3806 tok/s (   7244 chars/s!) | real 3460 tok/s (90.9% of rows) | tr_BPC=3.4438 | val_BPC=3.2892 | recalls=2305K | WIPEs=0
+  [Cosmic v0.7 2b] t= 1.52m | step=  43 | lr=7.46e-6 |   3857 tok/s (   7341 chars/s!) | real 3513 tok/s (91.1% of rows) | tr_BPC=3.2652 | val_BPC=3.2117 | recalls=3539K | WIPEs=0
+  [SQ] routing agreement vs INT8 masters (diagnostic): 89.32% (383944 / 429856 layer-token top-2 sets, 32 batches)
+
+>>> [Cosmic v0.7 2B | Sparse MoE 16E/Top-2] DONE @ 1.54m | 43 steps | 0.35M toks (3817 tok/s = 7264 chars/s!) | FINAL val_BPC = 3.2827 | VRAM = 2842.5 MB (2.78 GB)
+  [REAL TOKENS] 0.32M non-padding tokens trained = 3476 real tok/s (91.1% of row positions) | packed
+
+=== 3. Cosmic v0.7 [2B | Sparse MoE 16E/Top-2] Live Unseen Completions ===
+
+[Sample 1]
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+                          
+              
+                
+ y ses                                
+
+[Sample 2]
+User: Why is the sky blue during the day?
+Assistant:                     
+ y                                
+                           
+ {
+         
+
+[Sample 3]
+User: Write a Three.js snippet that creates a spinning cyan cube with OrbitControls and a directional light.
+Assistant: <think>
+                                                           
+ 7,i                                
+
+[Sample 4]
+User: Write a Python function to check if a string is a palindrome.
+Assistant: Ret                                                                           
+((>              
+att
