@@ -135,6 +135,9 @@ Implementation QA: CUDA kernels vs CPU reference `6.6e-8`, gradients vs finite d
 
 ## Throughput plan (approved 2026-12-04)
 
+> **Update 2026-12-05 (Talmeez): the "same or less VRAM" rule below is scrapped.** VRAM freed by these steps (SQ: -1.84 GB on
+> the 4B) may now be spent on speed (bigger batches) or on a bigger model. The 8 GB card is the only ceiling.
+
 Goal: more useful tokens per hour on the same GPU with **the same or less VRAM** (free VRAM is never spent to buy
 speed), so bigger models (4B now, possibly ~6B later) get enough training inside sessions of a few hours. Every
 step below states its VRAM effect. Steps run in this order; each gets an A/B or a measurement before the next.
@@ -160,7 +163,8 @@ A quantization scheme built for Cosmic only, from parts Cosmic already has:
   half the bytes of today's INT8 experts.
 - **Router, norms, embeddings and LM head stay BF16.** The router is ~0.02% of the 4B's parameters: quantizing it
   saves nothing and risks flipping expert choices. A **routing-agreement** metric (share of tokens whose top-2
-  experts match a BF16 reference) is tracked anyway, gate >= 99%.
+  experts match a BF16 reference) is tracked anyway, gate >= 99% (dropped 2026-12-05, see the step 4 result: it
+  stays a diagnostic).
 
 Expert weight memory on the GPU:
 
@@ -386,8 +390,11 @@ Honest reading:
 - **Routing-agreement gate (>= 99%) fails:** 95% on the 50M, 79-81% on the 4B. About one in five (layer, token)
   expert pairs differs from what the INT8 masters would pick, yet the loss is the same, so the flips are between
   near-tied experts. The gate as written measures closeness to the masters, which the model never runs; the loss
-  and benchmarks are the quality test. Whether to drop or relax that gate is Talmeez's call.
-- Status: **opt-in (`--sq`)**, not the default, until the gate question is settled and a longer run confirms quality.
+  and benchmarks are the quality test.
+- **Gate decision (Talmeez, 2026-12-05): the >= 99% routing-agreement gate is dropped.** Routing agreement stays
+  as a printed diagnostic only. SQ is judged on val BPC vs INT8 and the benchmarks.
+- **25-minute SQ stage (2026-12-05, `run_sq_stage25.bat`, log `bench/sq_v1/sq_4b_stage25.log`):** 4B `--sq` from `200m`, `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4`, WSD peak `2e-5`, `cosmic_omni_v6` (20% replay), 1,500 s: zero spikes, `1,493` real tok/s steady, `3.94 GB` VRAM, running val (24 ex.) `0.1323 -> 0.0924`, **final val `0.2654 -> 0.1991`** (256 fixed ex.; 10-min runs ended at INT8 `0.2165` / SQ `0.2187`), routing diagnostic `78.6%`. Test checkpoint on gpupc: `cosmic_v07_4b_sq_test_2026-12-05-1326.ccosmic` (v0.7 stays paused).
+- Status: **opt-in (`--sq`)**. The 25-minute stage confirmed quality holds over a longer run; making it the 4B default is Talmeez's call.
 
 Updated order: **0b**, **1**, **2**, **2b**, **3**, **4** done.
 

@@ -428,7 +428,7 @@ fn run_gpu_mode(
         sum / (batches as f32)
     };
     // SQ: share of (layer, token) top-k expert sets that match between the SQ experts and their INT8 masters,
-    // over the first `examples` fixed eval examples (gate: >= 99%).
+    // over the first `examples` fixed eval examples (diagnostic; a sudden collapse would flag a bug).
     let route_agreement = |examples: usize, idx_buf: &mut [u16], tgt_buf: &mut [u16]| {
         if !sq_on || e <= 1 { return; }
         let mut vrng = Rng::new(999);
@@ -452,8 +452,9 @@ fn run_gpu_mode(
             m_all += m; t_all += tt;
         }
         let pct = 100.0 * m_all as f64 / (t_all.max(1) as f64);
-        println!("  [SQ] routing agreement vs INT8 masters: {:.2}% ({} / {} layer-token top-{} sets, {} batches) [{}]",
-            pct, m_all, t_all, k, batches, if pct >= 99.0 { "GATE PASS >= 99%" } else { "GATE FAIL < 99%" });
+        // Diagnostic only (the >= 99% gate was dropped 2026-12-05): SQ is judged on val BPC vs INT8 and benchmarks.
+        println!("  [SQ] routing agreement vs INT8 masters (diagnostic): {:.2}% ({} / {} layer-token top-{} sets, {} batches)",
+            pct, m_all, t_all, k, batches);
     };
     if use_sft {
         println!(

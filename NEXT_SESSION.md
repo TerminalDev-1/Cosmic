@@ -12,7 +12,7 @@ Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 | 2 | Optimizer overlap | done (default) | 4B +11%, bit-identical |
 | 2b | 4-bit momentum (`--opt4`) | done (opt-in flag) | 4B +19%, pinned RAM 4.19 -> 2.22 GB; 50M val +3% |
 | 3 | MoE host syncs | done (default) | exact, no speedup (syncs were not the idle source) |
-| 4 | Space Quantization (`--sq`) | done (opt-in flag) | 4B VRAM 5.78 -> 3.94 GB, val +1%, tok/s -11%; routing gate fails |
+| 4 | Space Quantization (`--sq`) | done (opt-in flag) | 4B VRAM 5.78 -> 3.94 GB, val +1%, tok/s -11% |
 
 Best 4B training flags today: `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4` (overlap and async MoE are on
 by default). VRAM 5.78 GB, same as before the plan.
@@ -21,9 +21,11 @@ by default). VRAM 5.78 GB, same as before the plan.
 
 Full write-up in `COSMIC_V2.md` ("Step 4 result"), logs in `bench/sq_v1/`, script `run_sq_ab.bat`.
 - 4B VRAM `5.78 -> 3.94 GB`, val within 1% of INT8 after 10 min, real tok/s `-11%` (masters over PCIe).
-- Routing-agreement gate (>= 99%) fails (4B `~80%`) although the loss holds. Open decision for Talmeez: drop or
-  relax that gate, or try to raise agreement (e.g. finer palettes / block-32 scales, at some VRAM cost).
-- Before making `--sq` default: one longer run (a 25-30 min stage) and the Three.js / drill benchmarks.
+- Routing agreement is `~80%` on the 4B while the loss holds. Talmeez dropped the >= 99% gate (2026-12-05): it is a
+  diagnostic only; SQ is judged on val BPC vs INT8 and benchmarks.
+- **25-minute SQ stage (2026-12-05, `run_sq_stage25.bat`, log `bench/sq_v1/sq_4b_stage25.log`):** 4B `--sq` from `200m`, `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4`, WSD peak `2e-5`, `cosmic_omni_v6` (20% replay), 1,500 s: zero spikes, `1,493` real tok/s steady, `3.94 GB` VRAM, running val (24 ex.) `0.1323 -> 0.0924`, **final val `0.2654 -> 0.1991`** (256 fixed ex.; 10-min runs ended at INT8 `0.2165` / SQ `0.2187`), routing diagnostic `78.6%`. Test checkpoint on gpupc: `cosmic_v07_4b_sq_test_2026-12-05-1326.ccosmic` (v0.7 stays paused).
+- Still open before making `--sq` the default: the Three.js / drill benchmarks on an SQ-trained checkpoint.
+- Next A/Bs (VRAM rule scrapped 2026-12-05): `--sq` with `--batch 3`/`4` vs `2` (spend the freed ~1.8 GB on speed), and `--accum 8` vs `4` (halves master PCIe traffic per token, zero VRAM).
 - Possible follow-ups: hide the master PCIe traffic (only upload masters of experts that got tokens this step), and
   size a ~6B MoE into the freed ~1.8 GB.
 

@@ -142,3 +142,40 @@ Three concrete upgrades in `src/bpe.rs` and `cuda/cosmic_gpu.cu` that multiply r
   - Each chunk gets its own deterministic seed (`200 + prompt_idx × 1000 + chunk_idx`), and sampling temperature stays at `0.25`.
 - **Result (`75m` checkpoint, 7 default prompts, `--max-tokens 600`):** all 7 completions finished in **~4 minutes total** (vs. ~3.5 minutes *per prompt* before), with code samples no longer truncated mid-function.
 - **Scope:** only the standalone `--infer` mode changed. The end-of-training sample block still uses the old single-call path.
+
+---
+
+## 6. Cosmic V2 Engine (branch `cosmic-v2`, `2026-12-04` → `2026-12-05`)
+
+The V2 work so far changes **how fast and how small** the same model trains, not what it computes (except Cosmic Attention, §6.2, which is an opt-in new layer). Every change so far kept VRAM the same or lower (that rule was scrapped on `2026-12-05`: freed VRAM may now buy speed or a bigger model), and every one has a start-up self-test that runs before any loss number is trusted. Full numbers: `COSMIC_V2.md`; pick-up notes: `NEXT_SESSION.md`.
+
+### 6.1 `knowledge.rs` Lookup Fix (all `v0.5`–`v0.7` CUDA checkpoints had it wrong)
+- The recall bus read the memory state **at** the previous occurrence of the current token, which only knows what came *before* it, so it could never recall what *followed* it. It now reads the state **right after** that occurrence (an "induction" lookup). Needle recall through the real engine: `1.56%` (chance) → `100%`.
+- Checkpoint magic records which lookup a model was trained with: `CSM*` = old lookup, `CSK*` = fixed. Old checkpoints load in old mode automatically; `--kn-upgrade` switches them.
+
+### 6.2 Cosmic Attention (`--slots M`, Phase 0, not adopted yet)
+- `M` memory slots per layer (64–128) that tokens read from and write to by content. There is still no token-to-token attention, and the cost per token stays constant.
+- Phase 0 (50M A/B): ties the plain v0.7 block on loss but is `33%` slower and drops needle recall to `14.55%`, so it is parked until the slot kernel is fixed. Checkpoints `CSV2` / `CSV3`.
+
+### 6.3 Throughput Steps (more tokens per hour, same or less VRAM)
+| Step | What it does, in plain English | Flag | 4B effect |
+| :---: | :--- | :--- | :--- |
+| 0b | Forward matmuls now use Tensor Cores (they were stuck on the slow strict-FP32 path) | default | `+40%` tok/s |
+| 1 | **Sequence packing:** several short examples share one training row, with every memory reset at each example start | `--pack` | `2.44×` real tok/s (rows went from 47% to 87% real tokens) |
+| 2 | **Optimizer overlap:** the momentum copies to and from pinned RAM run in chunks on two extra streams, at the same time as the optimizer maths | default | `+11%`, bit-identical |
+| 2b | **4-bit momentum:** sign + 3-bit level per value, stochastic rounding so it stays unbiased; checkpoints still store INT8 | `--opt4` | `+19%`, pinned RAM `4.19 → 2.22 GB` |
+| 3 | **MoE without host syncs:** expert offsets computed on the GPU, counts copied asynchronously | default | exact, no speedup |
+| 4 | **Space Quantization (SQ)**, §6.4 | `--sq` | VRAM `5.78 → 3.94 GB`, `-11%` tok/s |
+
+Best 4B flags: `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4` (+ `--sq` for the low-VRAM mode).
+
+### 6.4 Space Quantization (`--sq`) — Experts Trained in 4 Bits
+- **What changes:** without SQ, each expert weight lives on the GPU as INT8 + an FP16 scale per block of 64 (`1.03 bytes/weight`). With SQ, the GPU only holds a **4-bit code** per weight, pointing into **one learned 16-value palette per expert tensor**, times the same FP16 block scale: `0.5 + 2/64 ≈ 0.53 bytes/weight`. The weight the model actually uses is `palette[code] × block_scale`.
+- **Where the precise weights go:** the INT8 "master" copy moves to pinned CPU RAM. It is only needed when the weights change, so it crosses PCIe only on the **last micro-step** of each optimizer step, through the §6.3 step-2 overlap pipeline. The optimizer kernel updates the master and writes the weight's new 4-bit code in the same pass.
+- **How the palette is learned:** for each expert tensor, a histogram of its INT8 master values (only 255 possible values, so this is exact) → Lloyd-Max (1-D k-means) picks the 16 values with the lowest squared error → a 256-entry table maps every INT8 value to its nearest palette value. Palettes are re-fitted at start-up, after every checkpoint load, and every `--sq-refit N` optimizer steps (default `100`).
+- **Why not the original spec:** the plan first said "a 16-value palette per block of 64" (the Cosmic Compression export format). That stores 16 BF16 values per block, which is `1.00 bytes/weight`, no smaller than INT8. Sharing one palette per tensor is what makes the halving possible.
+- **Checkpoints don't change:** they save the INT8 masters (`CSK7`), so SQ and non-SQ runs can resume each other's checkpoints.
+- **Requirements:** `--int8-weights --pinned-opt` (the `4b` preset has both). The 4B uses `3.78 GB` of pinned RAM for masters, plus `2.22 GB` of momentum with `--opt4`.
+- **Self-test `SPACE QUANTIZATION`:** GPU dequant matches a CPU reference bit for bit; every code is the nearest palette value to its master (at start-up and after a real optimizer update); relative RMSE of SQ vs master ≈ `0.09`.
+- **A/B results (`2026-12-05`, equal time):** 4B from `200m` (10 min): val `0.2165` (INT8) vs `0.2187` (SQ), real tok/s `1,685` vs `1,499` (**−11%**, i.e. slower, from the master traffic), VRAM `5.78` vs **`3.94 GB`**. Converting the trained `200m` to SQ with no training costs only `+0.001` BPC. 50M MoE: val `0.1661` vs `0.1640`. A 25-minute SQ stage then ran spike-free at `3.94 GB` and took val `0.2654 -> 0.1991`.
+- **Routing agreement (diagnostic, not a gate):** share of (layer, token) top-2 expert choices that match a forward pass run from the INT8 masters: `~95%` (50M), `~80%` (4B). The first plan made `>= 99%` a hard gate. Talmeez dropped it on `2026-12-05`: the model trains and runs in SQ, never from the masters, and the choices that flip are between near-tied experts (the loss doesn't move). The quality gates are val BPC vs INT8 and the benchmarks; the agreement number is still printed so a sudden collapse would stand out.
