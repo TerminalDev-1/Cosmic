@@ -1,0 +1,234 @@
+BPE Corpus: ..\data\csm2a_v2_train.txt | train=12.65M toks (1.89 chars/tok) | val=0.84M toks | vocab=6144 | prep=0.22s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.89 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x2560x1 (2560 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2680.5 MB (2.62 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-2014.ccosmic @ step=1578
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Write a complete HTML page with Three.js that renders two orange glossy cones side by side bobbing up and down, with soft shadows.
+Assistant: <think>
+Requirements: x cone -> ConeGeometry(0.5, 1, 32), half-height 0.5; color orange -> 0xf97316; material glossy -> MeshPhongMaterial.
+Layout: row of 4 along x, spacing 1.6. Animation: bob: y = 1.23 + sin(t * 2.1) * 0.58.
+Floor: bob center y = 0.5 + 0.58 + 0.12 = 1.23, so the low point 0.82 stays above the half-height.
+Scene: background 0x111827; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: shadowMap.enabled + light.castShadow + mesh.castShadow + floor.receiveShadow.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three.js Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1827);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 5, 8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+    sun.position.set(-4, 9, 5);
+    sun.castShadow = true;
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const geometry = new THREE.ConeGeometry(0.5, 1, 32);
+    const material = new THREE.MeshPhongMaterial({ color: 0xef4444, shininess: 100 });
+    const cones = [];
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(geometry, material);
+      cone.position.set((i - 1) * 2.3, 1.16, 0);
+      cone.castShadow = true;
+      scene.add(cone);
+      cones.push(cone);
+    }
+
+    renderer.setAnimationLoop((ms) => {
+      const t = ms / 1000;
+      cones.forEach((cone, i) => {
+        cone.position.y = 1.16 + Math.sin(t * 2.1 + i * 0.6) * 0.59;
+      });
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Create a single index.html that uses Three.js to display a purple torus spinning slowly, with responsive window resizing.
+Assistant: <think>
+Requirements: x torus -> TorusGeometry(0.7, 0.12, 16, 64) standing upright, half-height 0.82; color crimson -> 0xef4444; material MeshStandardMaterial.
+Layout: single mesh at the origin. Animation: spin on y at 1.2 rad/s.
+Floor: resting on the floor: y = half-height 0.82.
+Scene: background 0x0f172a; lights HemisphereLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: resize: update camera.aspect, updateProjectionMatrix, renderer.setSize.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three.js Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x18181b);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 4, 8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+    sun.position.set(-4, 9, 5);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x14532d })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.7, 0.12, 16, 64),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.15, metalness: 0.2 })
+    );
+    ring.position.y = 0.82;
+    scene.add(ring);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    renderer.setAnimationLoop((ms) => {
+      const t = ms / 1000;
+      ring.rotation.y = t * 1.1;
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a Python function that returns the second largest number in a list.
+Assistant: def count_largest(lst):
+    count = 0
+    for num in lst:
+        if num > max_count:
+            max_count = count
+    return count
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: Write a Python program that counts how many vowels are in a string.
+Assistant: <think>
+Requirements: 1 x torus -> TorusGeometry(0.9, 0.25, 16, 64) standing upright, half-height 1.15; color amber -> 0xfbbf24; material cartoon -> MeshToonMaterial.
+Layout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.22.
+Floor: max scale 1 + 0.22 -> y = 1.15 * 1.22 + 0.02 = 1.58 so the largest size still clears the floor.
+Return { ring, update(t) } from buildTorus(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildTorus(scene) {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.9, 0.25, 16, 64),
+    new THREE.MeshToonMaterial({ color: 0xfbbf24 })
+  );
+  ring.position.y = 1.22;
+  ring.castShadow = true;
+  scene.add(ring);
+
+  return {
+    ring,
+    update(t) {
+      ring.scale.setScalar(1 + Math.sin(t * 2.1) * 0.2);
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Continue this passage:
+"Bees play an important role in farming because they carry pollen from one flower to another."
+Assistant: The salt is that the company was a great idea of what was involved in the earliest an electricity that they have been played in the woods. The salt was a very pretty house of a life in the woods to be the best way to the earth and the sun as the sun as the sun went down. The sun had been so happy to be the sun as the sun as the sun went down.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a short story about a girl named Rosa who builds a kite.
+Assistant: Once upon a time, there was a little girl named Lily. She had a pretty bow that she loved very much. One day, Lily saw a big book with a long tail. It was a very pretty color on it. She wanted to know what was inside. Amy saw her friend, Tom, and called him.
+"Can I help you, please?" Lily said, "Yes, I can help you. I can help you." They looked and looked at the trees and thought, "I can help you." Lily said, "Thank you, bird. I will help you bird." They looked all around the trees and climbed up the tree. They were happy and became good friends.
+From that day on, Lily and Tom were best friends. They played together every day. They learned that helping others can bring happiness and help others.
+
+<<<COSMIC_END>>>

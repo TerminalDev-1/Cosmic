@@ -1,21 +1,21 @@
-# Next session — where things stand (updated 2026-12-05, after CSM2A-1.5B Stage 2)
+# Next session — where things stand (updated 2026-12-05, after CSM2A-1.5B Stage 3)
 
 Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 
 ## CSM2A-1.5B (active model)
 
-- **Resume target:** `CSM2A-1.5B-2026-12-05-1904.ccosmic` (Stage 2, step 1168, val `0.3614` on `csm2a_v2`). Flags:
+- **Resume target:** `CSM2A-1.5B-2026-12-05-2014.ccosmic` (Stage 3, step 1578, val `0.0854` on `csm2a_v3`). Flags:
   `--preset 1.5b --aligned --pack --batch 4 --seq 2048 --accum 4 --eval-examples 256 --step-stats <csv>` (spike fixes,
-  routing bias and router 0.1x LR are on by default). Stage 2 peak LR was `1.0e-4`; step it down again.
+  routing bias and router 0.1x LR are on by default). Stage 3 peak LR was `7.0e-5`; step it down again.
 - **Checkpoints:** save only every 20–25 min (Talmeez): each 3.2 GB save + 4-bit export stalls training ~2.5 min. If a
   run has to be split, resume with `--offset-min M` so the WSD schedule continues.
-- **Open problems (measured, `bench/csm2a_v2/`):** fast bench pass `0/10` (runs `4/10`); no `<!DOCTYPE html>` page on any
-  HTML prompt; Python 0–1 of 2; story prompts ignore names and loop at temp 0.25; math loops. Drill shuffle gap keeps
-  growing (+54% -> +145% -> +214%), so the model does read short prompts more each stage.
+- **Open problems (measured, `bench/csm2a_v3/`):** fast bench pass `0/10` (runs `5/10`); complete HTML pages now come
+  out (2/2 run) but colour and count are wrong (2 orange cones -> 3 red; purple torus -> rose); Python 0/2 (vowels answered
+  with a Three.js torus) and English garbled after the 80% Three.js stage: the next stage needs more Python / English
+  replay. Drill shuffle gap keeps growing (+54% -> +145% -> +214% -> +385%).
 - **Spike checks:** `python tools/step_stats_view.py <csv>` (fixed detector; `--selftest` on the CSVs in `bench/`).
-- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904` (+`_cb4`), milestones `csm2a_1p5b_s1fix_25m/50m/60m` and
-  `csm2a_1p5b_s2_5m` (+`_cb4`, duplicates / intermediates: candidates for clean-up with Talmeez's OK), v0.7 `200m`,
-  v0.6 `190m`.
+- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904/2014` (+`_cb4`), v0.7 `200m`, v0.6 `190m` (+`_cb4`). The
+  in-between milestones were deleted (Talmeez, 18.94 GB): they are no longer uploaded to Hugging Face.
 
 ## Throughput plan status (`COSMIC_V2.md`, "Throughput plan")
 

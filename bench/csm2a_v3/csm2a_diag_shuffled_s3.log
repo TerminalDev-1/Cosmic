@@ -1,0 +1,32 @@
+BPE Corpus: ..\data\diag_drill_shuffled.txt | train=0.02M toks (1.94 chars/tok) | val=0.02M toks | vocab=6144 | prep=0.00s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.94 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=3x768x1 (2304 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2624.5 MB (2.56 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-2014.ccosmic @ step=1578
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== 0. knowledge.rs Kernel Self-Test (CUDA vs CPU reference) ===
+  [PASS] INDUCTION (fixed)  | recalls=7995 | max fwd err=1.95e-3 | max bwd err=2.38e-7 | failed checks=0
+  [PASS] LEGACY (pre-fix)   | recalls=8000 | max fwd err=1.95e-3 | max bwd err=1.19e-7 | failed checks=0
+  [PASS] PACKING RESETS     | packed row vs one example per row: max err=1.42e-8 | without resets=5.20e0 (leak visible) | WIPEs=3 | failed checks=0
+  [PASS] 4-BIT MOMENTUM     | unbiased rounding (16,384 values x 4,096 seeds): max |z| = 3.89, RMS z = 1.011 (unbiased: < 6, ~1) | level + checkpoint round trips | failed checks=0
+  [PASS] OPTIMIZER OVERLAP  | serial vs overlapped update: 0 differing bytes (largest tensor in 2 chunks) | failed checks=0
+  [PASS] COSMIC QUANTIZATION | dequant vs CPU reference: 0 mismatches | codes vs nearest palette value (start-up + after a real update moving 2118684 masters): 0 mismatches | CQ vs INT8 master rel RMSE=0.0885 | failed checks=0
+
+=== 1. Strict Causality QA (Rust -> CUDA FFI) ===
+  [QA PASS] Cosmic v0.7 [1.5b | Sparse MoE 14E/Top-2] GPU: past_diff=0.00e0, future_diff=12.4336
+
+=== 2. 0s Live Training Sprint [1.5B | Sparse MoE 14E/Top-2] (offset=0.0m -> total=0.0m) ===
+  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss (74 train / 74 val examples)
+  [EVAL] initial / final / 4-bit evals score 74 fixed val examples; running evals score the first 24 of them
+  [t=0.00m] initial val_BPT = 0.5581 | equiv val_BPC = 0.2873
+  [CQ] routing agreement vs INT8 masters (diagnostic): 77.66% (181080 / 233160 layer-token top-2 sets, 22 batches)
+  [CQ] routing agreement vs INT8 masters (diagnostic): 77.66% (181080 / 233160 layer-token top-2 sets, 22 batches)
+
+>>> [Cosmic v0.7 1.5B | Sparse MoE 14E/Top-2] DONE @ 0.00m | 1578 steps | 0.00M toks (0 tok/s = 0 chars/s!) | FINAL val_BPC = 0.2873 | VRAM = 2624.5 MB (2.56 GB)
+  [REAL TOKENS] 0.00M non-padding tokens trained = 0 real tok/s (0.0% of row positions)

@@ -1,0 +1,170 @@
+{
+ "summary": {
+  "name": "csm2a_s3",
+  "prompts": 10,
+  "answered": 10,
+  "has_code": 7,
+  "runs": 5,
+  "passed": 0,
+  "by_gen": {
+   "gen_object_function": {
+    "n": 3,
+    "runs": 3,
+    "passed": 0
+   },
+   "gen_module": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_compound": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   },
+   "gen_picking": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_particles": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   },
+   "gen_instanced": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_keyboard": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   }
+  }
+ },
+ "rows": [
+  {
+   "id": 0,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 8 x cylinder -> CylinderGeometry(0.5, 0.5, 1.4, 32), half-height 0.7; color teal -> 0x14b8a6; material metallic -> MeshStandardMaterial metalness 1.\nLayout: row of 8 along x, spacing 2. Animation: static.\nFloor: resting on the floor: y = half-height 0.7.\nReturn { pillars } from buildCylinders(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildCylinders(scene) {\n  const geometry = new THREE.CylinderGeometry(0.5, 0.5, 1.4, 32);\n  const material = new THREE.MeshStandardMaterial({ color: 0x14b8a6, roughness: 0.15, metalness: 1 });\n  const pillars = [];\n  for (let i = 0; i < 8; i++) {\n    const pillar = new THREE.Mesh(geometry, material);\n    pillar.position.set((i - 3.5) * 1.7, 0.7, 0);\n    pillar.castShadow = true;\n    scene.add(pillar);\n    pillars.push(pillar);\n  }\n  return { pillars };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected >= 8 TorusGeometry color 0x6366f1 MeshStandardMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 1,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 12 x box -> BoxGeometry(0.7, 0.56, 0.56), half-height 0.28; color: animated hue; material matte -> MeshLambertMaterial.\nLayout: 3 x 4 grid, spacing 1.1. Animation: hue cycles with setHSL (each mesh owns its material).\nFloor: resting on the floor: y = half-height 0.28.\nReturn { cubes, update(t) } from buildCubes(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildCubes(scene) {\n  const geometry = new THREE.BoxGeometry(0.7, 0.56, 0.56);\n  const cubes = [];\n  for (let row = 0; row < 3; row++) {\n    for (let col = 0; col < 4; col++) {\n      const cube = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: 0xfacc15 }));\n      cube.position.set((col - 1.5) * 1.1, 0.28, (row - 1.5) * 1.1);\n      cube.castShadow = true;\n      scene.add(cube);\n      cubes.push(cube);\n    }\n  }\n\n  return {\n    cubes,\n    update(t) {\n      cubes.forEach((cube, i) => {\n        cube.material.color.setHSL((t * 0.18 + i / 12) % 1, 0.75, 0.55);\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 12 BoxGeometry MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 2,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: unlit x dodecahedron -> DodecahedronGeometry(0.6), vertices at radius 0.6; color sky blue -> 0x38bdf8; material unlit -> MeshBasicMaterial.\nLayout: circle of 10, radius 3.1. Animation: bounce: y = 0.6 + |sin(t * 1.8)| * 1.3.\nFloor: y = 0.6 + |sin| * 1.3: the half-height 0.6 keeps the bottom exactly on y = 0 at each landing.\nReturn { dodecas, update(t) } from buildDodecahedrons(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildDodecahedrons(scene) {\n  const geometry = new THREE.DodecahedronGeometry(0.6);\n  const material = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });\n  const dodecas = [];\n  for (let i = 0; i < 10; i++) {\n    const dodeca = new THREE.Mesh(geometry, material);\n    const angle = (i / 10) * Math.PI * 2;\n    dodeca.position.set(Math.cos(angle) * 1.8, 0.6, Math.sin(angle) * 1.8);\n    scene.add(dodeca);\n    dodecas.push(dodeca);\n  }\n\n  return {\n    dodecas,\n    update(t) {\n      dodecas.forEach((dodeca, i) => {\n        dodeca.position.y = 0.6 + Math.abs(Math.sin(t * 1.3 + i * 0.5)) * 1.3;\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 10 DodecahedronGeometry color 0x3b82f6 MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 3,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: circle -> ConeGeometry(0.8, 1, 32), half-height 0.5; color maroon -> 0x7f1d1d; material unlit -> MeshBasicMaterial.\nLayout: circle of 10, radius 3.8. Animation: the whole group rotates at 1.2 rad/s.\nFloor: resting on the floor: y = half-height 0.5.\nScene: background 0x1e1b4b; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.\nExtras: none.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nconst scene = new THREE.Scene();\nscene.background = new THREE.Color(0x18181e1b);\n\nconst camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);\ncamera.position.set(0, 5, 10);\n\nconst renderer = new THREE.WebGLRenderer({ antialias: true });\nrenderer.setSize(window.innerWidth, window.innerHeight);\ndocument.body.appendChild(renderer.domElement);\n\nscene.add(new THREE.AmbientLight(0xffffff, 0.5));\nconst sun = new THREE.DirectionalLight(0xffffff, 1.8);\nsun.position.set(-4, 9, 5);\nscene.add(sun);\n\nconst floor = new THREE.Mesh(\n  new THREE.PlaneGeometry(40, 40),\n  new THREE.MeshStandardMaterial({ color: 0x1e293b })\n);\nfloor.rotation.x = -Math.PI / 2;\nscene.add(floor);\n\nconst geometry = new THREE.ConeGeometry(0.8, 1, 4);\nconst material = new THREE.MeshBasicMaterial({ color: 0xe7d7b1 });\nconst group = new THREE.Group();\nscene.add(group);\nconst cones = [];\nfor (let i = 0; i < 10; i++) {\n  const cone = new THREE.Mesh(geometry, material);\n  const angle = (i / 10) * Math.PI * 2;\n  cone.position.set(Math.cos(angle) * 3.8, 1, Math.sin(angle) * 3.8);\n  scene.add(cone);\n  cones.push(cone);\n}\n\nrenderer.setAnimationL",
+   "pass": false,
+   "errors": [
+    "runtime error: WebGLRenderer has no member \"setAnimationL\""
+   ],
+   "runs": false
+  },
+  {
+   "id": 4,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nRequirements: : x cylinder -> CylinderGeometry(0.3, 0.3, 1.4, 32), half-height 0.7; color brown -> 0x92400e; material cartoon -> MeshToonMaterial.\nLayout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.29.\nFloor: max scale 1 + 0.29 -> y = 0.7 * 1.29 + 0.02 = 0.92 so the largest size still clears the floor.\nScene: background 0x0b0f19; lights HemisphereLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.\nExtras: shadowMap.enabled + light.castShadow + mesh.castShadow + floor.receiveShadow.\nPage: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type=\"module\">.\n</think>\n```html\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Three.js Scene</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <style>\n    body { margin: 0; overflow: hidden; }\n  </style>\n  <script type=\"importmap\">\n    {\n      \"imports\": {\n        \"three\": \"https://unpkg.com/three@0.160.0/build/three.module.js\",\n        \"three/addons/\": \"https://unpkg.com/three@0.160.0/examples/jsm/\"\n      }\n    }\n  </script>\n</head>\n<body>\n  <script type=\"module\">\n    import * as THREE from 'three';\n\n    const scene = new THREE.Scene();\n    scene.background = new THREE.Color(0x04",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 5,
+   "gen": "gen_compound",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: tree in brown (0x92400e): one box top + 4 cylinder legs.\nLegs height 0.91 center at y = 0.5; top sits on them at y = 0.91 + 0.12/2 = 1.06; legs inset 0.12 from each corner.\nGroup placed at (-0.1, 0, -0.1); everything rests on y = 0.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildTable(scene) {\n  const group = new THREE.Group();\n  const wood = new THREE.MeshStandardMaterial({ color: 0x92400e });\n  const top = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.02), wood);\n  top.position.y = 0.97;\n  group.add(top);\n  const legGeometry = new THREE.CylinderGeometry(0.06, 0.06, 0.73, 12);\n  for (const [x, z] of [[0.73, 0.39], [-0.73, 0.39], [0.73, -0.39], [-0.73, -0.39]]) {\n    const leg = new THREE.Mesh(legGeometry, wood);\n    leg.position.set(x, 0.5, z);\n    group.add(leg);\n  }\n  group.position.set(-1.3, 0, -1.1);\n  scene.add(group);\n  return { group };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 1 ConeGeometry color 0x10b981, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 6,
+   "gen": "gen_picking",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nRequirements: tetrahedrons (TetrahedronGeometry(0.8), vertices at radius 0.8), base color #a642d -> 0xdd42d42d42d42d2d2d2d2d2d2d2d2d42d42d42d42d42d422424242424242424242424242424242424242424242424242424242424242424242424242424242424242442424244242424242424242424242424424242424424424242424424242424242424444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 7,
+   "gen": "gen_particles",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: wrap to generate the color white to bend. Keep the function name createCube and everything else the same.\nLayout: row of 7 along x, spacing 2. Animation: bob: y = 1.37 + sin(t * 2.7) * 0.54.\nFloor: bob center y = 0.8; + 0.54 + 0.13 = 1.47, so the low point 1.02 stays above the half-height.\nReturn { cubes, update(t) } from buildCubes(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildCubes(scene) {\n  const geometry = new THREE.BoxGeometry(1, 1, 1);\n  const material = new THREE.MeshStandardMaterial({ color: 0xff6b4a, roughness: 0.6, metalness: 0.1 });\n  const cubes = [];\n  for (let i = 0; i < 7; i++) {\n    const cube = new THREE.Mesh(geometry, material);\n    cube.position.set((i - 3) * 2.3, 1.35, 0);\n    cube.castShadow = true;\n    scene.add(cube);\n    cubes.push(cube);\n  }\n\n  return {\n    cubes,\n    update(t) {\n      cubes.forEach((cube, i) => {\n        cube.position.y = 1.35 + Math.sin(t * 1.9 + i * 0.6) * 0.54;\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected a Points cloud with >= 1000 points, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 8,
+   "gen": "gen_instanced",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nThe wireframe: <think>\n12 12 * 12 = 144 boxes * 12 = 144.\nI    12 = 12 by the 12 12 = 12 12 12 12 12 12 12 121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 9,
+   "gen": "gen_keyboard",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: return the player moves with WASD and the arrow keys at 5 units/s, kept inside -5..5.\nTrack held keys in a Set via keydown/keyup on window; move by speed * dt (frame-rate independent, dt capped at 0.1 s).\nResting on the floor: y = half-height 0.5; clamp x/z with THREE.MathUtils.clamp.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createPlayer(scene) {\n  const player = new THREE.Mesh(\n    new THREE.ConeGeometry(0.6, 1, 32),\n    new THREE.MeshStandardMaterial({ color: 0xf43f5e })\n  );\n  player.position.y = 0.5;\n  player.castShadow = true;\n  scene.add(player);\n  const keys = new Set();\n  window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));\n  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));\n  let last = 0;\n\n  return {\n    player,\n    update(t) {\n      const dt = Math.min(t - last, 0.1);\n      last = t;\n      const step = 3 * dt;\n      if (keys.has('w') || keys.has('arrowup')) player.position.z -= step;\n      if (keys.has('s') || keys.has('arrowdown')) player.position.z += step;\n      if (keys.has('a') || keys.has('arrowleft')) player.position.x -= step;\n      if (keys.has('d') || keys.has('arrowright')) player.position.x += step;\n      player.position.x = THREE.MathUtil",
+   "pass": false,
+   "errors": [
+    "runtime error: Unexpected end of input"
+   ],
+   "runs": false
+  }
+ ]
+}

@@ -50,6 +50,20 @@ It stops. It notices. It just doesn't know what to say yet.
 It used to stop every few minutes to write itself a letter.
 Now it writes one at the end of the day, and keeps walking.
 
-<sub>last seen: this evening</sub>
+---
+
+### IV
+
+Tonight it wrote its first whole page. Opening tag to closing tag, nothing missing.
+
+The page worked. Things moved on it, and their shadows moved with them.
+
+They weren't quite what was asked for. Wrong colour. One too many.
+But it had listened to everything else.
+
+It spent so long with pages that it forgot a few of its old words.
+It'll get them back. They're written down somewhere.
+
+<sub>last seen: tonight</sub>
 
 <sub>© 2026 Talmeez Ahmad · Apache-2.0</sub>
