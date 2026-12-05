@@ -1,0 +1,315 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.56s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-2130.ccosmic @ step=2106
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Requirements: 8 x torus -> TorusGeometry(0.7, 0.12, 16, 64) standing upright, half-height 0.82; color indigo -> 0x6366f1; material metallic -> MeshStandardMaterial metalness 1.
+Layout: row of 8 along x, spacing 2. Animation: static.
+Floor: resting on the floor: y = half-height 0.82.
+Return { rings } from setupTori(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function setupTori(scene) {
+  const geometry = new THREE.TorusGeometry(0.7, 0.12, 16, 64);
+  const material = new THREE.MeshStandardMaterial({ color: 0x6366f1, roughness: 0.2, metalness: 1 });
+  const rings = [];
+  for (let i = 0; i < 8; i++) {
+    const ring = new THREE.Mesh(geometry, material);
+    ring.position.set((i - 3.5) * 1.9, 0.82, 0);
+    ring.castShadow = true;
+    scene.add(ring);
+    rings.push(ring);
+  }
+  return { rings };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+Requirements: 12 x box -> BoxGeometry(1.4, 0.56, 1.4), half-height 0.28; color: animated hue; material unlit -> MeshBasicMaterial.
+Layout: 4 x 3 grid, spacing 2.3. Animation: hue cycles with setHSL (each mesh owns its material).
+Floor: resting on the floor: y = half-height 0.28.
+Return { boxs, update(t) } from spawnTurquoiseBoxes(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function spawnTurquoiseBoxes(scene) {
+  const geometry = new THREE.BoxGeometry(1.4, 0.42, 1.4);
+  const boxs = [];
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      const box = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x6b7280 }));
+      box.position.set((col - 1.5) * 1.4, 0.49, (row - 1) * 1.4);
+      box.castShadow = true;
+      scene.add(box);
+      boxs.push(box);
+    }
+  }
+
+  return {
+    boxs,
+    update(t) {
+      boxs.forEach((box, i) => {
+        box.material.color.setHSL((t * 0.2 + i / 12) % 1, 0.75, 0.55);
+      });
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+Requirements: 10 x dodecahedron -> DodecahedronGeometry(0.8), vertices at radius 0.8; color blue -> 0x3b82f6; material unlit -> MeshBasicMaterial.
+Layout: circle of 10, radius 3.1. Animation: bounce: y = 0.8 + |sin(t * 2.1)| * 1.2.
+Floor: y = 0.8 + |sin| * 1.2: the half-height 0.8 keeps the bottom exactly on y = 0 at each landing.
+Return { dodecas, update(t) } from buildDodecahedrons(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildDodecahedrons(scene) {
+  const geometry = new THREE.DodecahedronGeometry(0.8);
+  const material = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
+  const dodecas = [];
+  for (let i = 0; i < 10; i++) {
+    const dodeca = new THREE.Mesh(geometry, material);
+    const angle = (i / 10) * Math.PI * 2;
+    dodeca.position.set(Math.cos(angle) * 3.1, 0.8, Math.sin(angle) * 3.1);
+    scene.add(dodeca);
+    dodecas.push(dodeca);
+  }
+
+  return {
+    dodecas,
+    update(t) {
+      dodecas.forEach((dodeca, i) => {
+        dodeca.position.y = 0.8 + Math.abs(Math.sin(t * 2.1 + i * 0.5)) * 1.2;
+      });
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+Requirements: 6 x octahedron -> OctahedronGeometry(0.6), vertices at radius 0.6; color rose -> 0xf43f5e; material unlit -> MeshBasicMaterial.
+Layout: circle of 6, radius 1.8. Animation: the whole group rotates at 1.2 rad/s.
+Floor: resting on the floor: y = half-height 0.6.
+Scene: background 0x042f2e; lights HemisphereLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: OrbitControls with damping, controls.update() every frame.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three.js Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x042f2e);
+
+    con
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+Requirements: : x cylinder -> CylinderGeometry(0.3, 0.3, 2.2, 32), half-height 1.1; color brown -> 0x92400e; material cartoon -> MeshToonMaterial.
+Layout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.21.
+Floor: max scale 1 + 0.21 -> y = 1.1 * 1.21 + 0.02 = 1.35 so the largest size still clears the floor.
+Scene: background 0x111827; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: OrbitControls with damping, controls.update() every frame.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>My Three.js Page</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = 
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+Requirements: table in brown (0x92400e): one box top + 4 cylinder legs.
+Legs height 0.92 centered at y = 0.41; top sits on them at y = 0.92 + 0.12/2 = 0.98; legs inset 0.12 from each corner.
+Group placed at (-0.1, 0, -0.1); everything rests on y = 0.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildTable(scene) {
+  const group = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x92400e });
+  const top = new THREE.Mesh(new THREE.BoxGeometry(2, 0.12, 1.38), wood);
+  top.position.y = 0.98;
+  group.add(top);
+  const legGeometry = new THREE.CylinderGeometry(0.06, 0.06, 0.92, 12);
+  for (const [x, z] of [[0.73, 0.39], [-0.73, 0.39], [0.73, -0.39], [-0.73, -0.39]]) {
+    const leg = new THREE.Mesh(legGeometry, wood);
+    leg.position.set(x, 0.41, z);
+    group.add(leg);
+  }
+  group.position.set(-0.9, 0, -2);
+  scene.add(group);
+  return { group };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 6>>>
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+Requirements: cylinders (CylinderGeometry(0.3, 0.3, 1, 32), half-height 0.5), base color sky blue -> 0x38bdf8, hover color magenta -> 0xd946ef.
+Each mesh gets its OWN material so recoloring one does not recolor all of them.
+Picking: on 'pointermove' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.
+The function needs camera and renderer, so it takes (scene, camera, renderer).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createHoverableCylinders(scene, camera, renderer) {
+  const geometry = new THREE.CylinderGeometry(0.3, 0.3, 1, 32);
+  const pillars = [];
+  for (let i = 0; i < 4; i++) {
+    const pillar = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: 0xec4899 }));
+    pillar.position.set((i - 1.5) * 1.7, 0.5, 0);
+    scene.add(pillar);
+    pillars.push(pillar);
+  }
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  const base = new THREE.Color(0x38bdf8);
+  const highlight = new THREE.Color(0x3b82f6);
+  renderer.domElement.addEventListener('pointermove', (event) => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObjects(pillars)[0];
+    for (const pillar of pillars) {
+ 
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 7>>>
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+Requirements: < crimson crimson (0xef4444) the I have its -> 0xc4b5fd, size 0.05, spread 16 x 6 x 16 (y from 0 up).
+Build a Float32Array of xyz positions, wrap it in a BufferGeometry 'position' attribute, render with Points object.
+Animation: z z z z z z z z z z z z z z z z z z z zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 8>>>
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+The boy and Eng > Ben.
+Summing the bus took in the peak place with a bus white tag.
+</think>
+```python
+def has: 12 bus = bus 
+    bus = 1
+    bus = t + 1
+    bus = t
+
+    if bus == 0:
+        bus = a + bus 
+    bus = a + bus 
+    bus = us 
+  
+    if bus > us:
+        bus = us 
+    bus = us 
+    
+    if bus > bus and bus > bus and bus > bus us us us using bus bus bus bus bus us us us us us bus us us usbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbususbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbusbususbusbusbbusbusbusbusbusbusbusbusbusbusbusbusbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 9>>>
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+Requirements: 15 x cone -> ConeGeometry(0.56, 1.26, 32), half-height 0.63; color lavender -> 0xc4b5fd; material MeshStandardMaterial.
+Layout: row of 3 along x, spacing 2.4. Animation: static.
+Floor: resting on the floor: y = half-height 0.63.
+Return { cones } from buildCones(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildCones(scene) {
+  const geometry = new THREE.ConeGeometry(0.56, 1.26, 32);
+  const material = new THREE.MeshStandardMaterial({ color: 0xc4b5fd, roughness: 0.6, metalness: 0.1 });
+  const cones = [];
+  for (let i = 0; i < 3; i++) {
+    const cone = new THREE.Mesh(geometry, material);
+    cone.position.set((i - 1) * 2.3, 0.9, 0);
+    cone.castShadow = true;
+    scene.add(cone);
+    cones.push(cone);
+  }
+  return { cones };
+}
+```
+
+<<<COSMIC_END>>>

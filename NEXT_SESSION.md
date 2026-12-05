@@ -1,20 +1,24 @@
-# Next session — where things stand (updated 2026-12-05, after CSM2A-1.5B Stage 3)
+# Next session — where things stand (updated 2026-12-05, after CSM2A-1.5B post-training run 3)
 
 Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 
 ## CSM2A-1.5B (active model)
 
-- **Resume target:** `CSM2A-1.5B-2026-12-05-2014.ccosmic` (Stage 3, step 1578, val `0.0854` on `csm2a_v3`). Flags:
+- **Naming:** `1821` = pretraining; every run after it = post-training (supervised fine-tuning): `1904` run 1,
+  `2014` run 2, `2130` run 3, then run 4 (Talmeez, 2026-12-05: no more "stages").
+- **Resume target:** `CSM2A-1.5B-2026-12-05-2130.ccosmic` (post-training run 3, step 2106, val `0.1767` on `csm2a_v4`). Flags:
   `--preset 1.5b --aligned --pack --batch 4 --seq 2048 --accum 4 --eval-examples 256 --step-stats <csv>` (spike fixes,
-  routing bias and router 0.1x LR are on by default). Stage 3 peak LR was `7.0e-5`; step it down again.
+  routing bias and router 0.1x LR are on by default) `--attr-weight 3` (needs a marked corpus). Peak LR: run 2 `7.0e-5`,
+  run 3 `5.0e-5`, run 4 `4.0e-5`.
 - **Checkpoints:** save only every 20–25 min (Talmeez): each 3.2 GB save + 4-bit export stalls training ~2.5 min. If a
   run has to be split, resume with `--offset-min M` so the WSD schedule continues.
-- **Open problems (measured, `bench/csm2a_v3/`):** fast bench pass `0/10` (runs `5/10`); complete HTML pages now come
-  out (2/2 run) but colour and count are wrong (2 orange cones -> 3 red; purple torus -> rose); Python 0/2 (vowels answered
-  with a Three.js torus) and English garbled after the 80% Three.js stage: the next stage needs more Python / English
-  replay. Drill shuffle gap keeps growing (+54% -> +145% -> +214% -> +385%).
+- **Open problems (measured, `bench/csm2a_v4/`):** fast bench pass `2/10` (runs `5/10`); rare task kinds (particles,
+  voxel terrain) loop; module prompts sometimes get a whole HTML page (cut by the 700-token cap); HTML pages plan the
+  asked colour in `<think>` but write another in the code; Python 0/2, English loops. Drill shuffle gap keeps growing
+  (+54% -> +145% -> +214% -> +385% -> +663%). Spike detector flags batch-mix noise on mixed corpora (re-tune on
+  `bench/csm2a_v4/stepstats_s4.csv`; parked by Talmeez).
 - **Spike checks:** `python tools/step_stats_view.py <csv>` (fixed detector; `--selftest` on the CSVs in `bench/`).
-- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904/2014` (+`_cb4`), v0.7 `200m`, v0.6 `190m` (+`_cb4`). The
+- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904/2014/2130` (+`_cb4`), milestone `csm2a_1p5b_s4_20m` (+`_cb4`, ask before deleting), v0.7 `200m`, v0.6 `190m` (+`_cb4`). The
   in-between milestones were deleted (Talmeez, 18.94 GB): they are no longer uploaded to Hugging Face.
 
 ## Throughput plan status (`COSMIC_V2.md`, "Throughput plan")

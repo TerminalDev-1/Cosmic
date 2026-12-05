@@ -10,7 +10,9 @@ What gets marked comes from the example's harness `checks` (the generator's own 
   * every `0x......` of a checked mesh colour / emissive colour,
   * every checked geometry name (`TorusGeometry`) and material name (`MeshPhongMaterial`),
   * the count (`8 x`, `< 8`) when the spec fixes it at more than one mesh,
-  * in the <think> requirements line, the colour name before `->` and the shape noun after `N x`.
+  * in the <think> requirements line, the colour name before `->` and the shape noun after `N x`,
+  * (csm2a_v5) the animation after `Animation:`, the compound object kind (tree, table, ...), the particle count, and
+    the code fence language (`html` page vs `javascript` module), so the answer format follows the request.
 Only the answer is marked (the prompt is masked from the loss anyway).
 """
 import re
@@ -19,6 +21,10 @@ ATTR_OPEN, ATTR_CLOSE = "\x01", "\x02"
 SEP = "\nAssistant: "
 REQ_COLOR_RE = re.compile(r"\bcolor ([a-z][a-z ]*?) -> 0x[0-9a-f]{6}")
 REQ_NOUN_RE = re.compile(r"Requirements: \d+ x ([a-z][a-z ]*?) ->")
+# added for csm2a_v5: animation, compound object kind, particle count, answer format (module vs HTML page)
+ANIM_RE = re.compile(r"Animation: ([a-z][a-z ]*?)(?=[.:])")
+COMPOUND_RE = re.compile(r"Requirements: (snowman|tree|house|table|toy car|car|windmill|lamp)\b")
+FENCE_RE = re.compile(r"```(html|javascript)\b")
 
 
 def _spans(ans, checks):
@@ -39,7 +45,10 @@ def _spans(ans, checks):
         if isinstance(n, int) and n > 1 and m.get("max") == n:
             for rx in (rf"(?<![\w.]){n}(?= x )", rf"(?<=< ){n}(?![\w.])"):
                 out += [(x.start(), x.end()) for x in re.finditer(rx, ans)]
-    for rx in (REQ_COLOR_RE, REQ_NOUN_RE):
+    n = (checks or {}).get("points")
+    if isinstance(n, int) and n > 1:
+        out += [(x.start(), x.end()) for x in re.finditer(rf"(?<![\w.]){n}(?= points)", ans)]
+    for rx in (REQ_COLOR_RE, REQ_NOUN_RE, ANIM_RE, COMPOUND_RE, FENCE_RE):
         out += [x.span(1) for x in rx.finditer(ans)]
     out.sort()
     merged = []

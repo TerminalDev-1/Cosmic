@@ -523,6 +523,10 @@ MOD_FRAMES = [
     "make a full three js scene with {obj}{extras}",
     "Write a whole Three.js module from scratch that displays {obj}{extras}.",
 ]
+# Extra phrasings appended to the compound / particle / instanced / picking / keyboard frame lists. Empty by default
+# (older corpora are reproduced exactly); tools/gen_csm2a_v5.py fills it so those task kinds stop depending on one
+# fixed handful of sentences. Never put a benchmark frame here.
+EXTRA_FN_FRAMES = []
 # Phrasings used ONLY by the benchmark (never in training).
 BENCH_FN_FRAMES = [
     "For my little Three.js project I want {obj}. Can you write the function?",
@@ -818,7 +822,7 @@ def gen_compound(rng, bench=False):
     frames = BENCH_FN_FRAMES if bench else [
         "Write a Three.js function that builds {obj}.", "Using Three.js primitives, make {obj}.",
         "Create {obj} in Three.js out of basic shapes.", "Can you model {obj} with Three.js geometry? Put it in a function.",
-        "build {obj} in three.js", "Give me a Three.js function for {obj} placed at x {x}, z {z}."]
+        "build {obj} in three.js", "Give me a Three.js function for {obj} placed at x {x}, z {z}."] + EXTRA_FN_FRAMES
     prompt = rng.choice(frames).format(obj=desc, x=num(x), z=num(z))
     checks = dict(meshes=meshes, floor=0, animated=bool(upd))
     return finish(prompt, think, code, "function", checks, fn=fn)
@@ -866,7 +870,7 @@ def gen_particles(rng, bench=False):
         think.append("Animation: rotate the whole Points object around y.")
     code = wrap_function(rng, fn, S, U, "points")
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function that creates {obj}.", "How do I make {obj} with Three.js Points?",
-                                             "make {obj} in three js", "Create a particle system in Three.js: {obj}."]
+                                             "make {obj} in three js", "Create a particle system in Three.js: {obj}."] + EXTRA_FN_FRAMES
     prompt = rng.choice(frames).format(obj=desc)
     return finish(prompt, think, code, "function", dict(points=count, animated=motion != "none"), fn=fn)
 
@@ -897,7 +901,7 @@ def gen_instanced(rng, bench=False):
     desc = f"a {n} by {n} voxel terrain made of boxes" + (" that ripples over time" if animated else "") + f", colored from {lo[0]} at the bottom to {hi[0]} at the peaks"
     code = wrap_function(rng, fn, S, U, "mesh")
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function that creates {obj} using InstancedMesh.", "Use THREE.InstancedMesh to build {obj}.",
-                                             "How can I efficiently render {obj} in Three.js?", "make {obj} in three.js with instancing"]
+                                             "How can I efficiently render {obj} in Three.js?", "make {obj} in three.js with instancing"] + EXTRA_FN_FRAMES
     prompt = rng.choice(frames).format(obj=desc)
     return finish(prompt, think, code, "function", dict(meshes=[dict(geometry="BoxGeometry", min=n * n, max=n * n)], floor=0, animated=animated), fn=fn)
 
@@ -948,7 +952,7 @@ def gen_picking(rng, bench=False):
              f"Picking: on '{ev}' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.",
              "The function needs camera and renderer, so it takes (scene, camera, renderer)."]
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function that creates {obj}.", "In Three.js, how do I make {obj}? Use a Raycaster.",
-                                             "make {obj} in three js", "Create {obj} with Three.js raycasting."]
+                                             "make {obj} in three js", "Create {obj} with Three.js raycasting."] + EXTRA_FN_FRAMES
     prompt = rng.choice(frames).format(obj=desc)
     checks = dict(meshes=[dict(geometry=sh["geo"], color=base[1], min=n, max=n)], floor=0, events=[ev])
     return finish(prompt, think, code, "function", checks, fn=fn)
@@ -980,7 +984,7 @@ def gen_keyboard(rng, bench=False):
              f"Resting on the floor: y = half-height {num(y)}; clamp x/z with THREE.MathUtils.clamp."]
     desc = rng.choice([f"a {cn} {noun} I can move with WASD", f"a {cn} {noun} controlled by the arrow keys and WASD", f"keyboard movement for a {cn} {noun}"])
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function for {obj}.", "How do I make {obj} in Three.js?", "make {obj} in three js",
-                                             "Create {obj} using Three.js, limited to a {lim} unit square."]
+                                             "Create {obj} using Three.js, limited to a {lim} unit square."] + EXTRA_FN_FRAMES
     prompt = rng.choice(frames).format(obj=desc, lim=lim * 2)
     checks = dict(meshes=[dict(geometry=sh["geo"], color=cv, min=1, max=1)], floor=0, events=["keydown", "keyup"])
     return finish(prompt, think, code, "function", checks, fn=fn)
