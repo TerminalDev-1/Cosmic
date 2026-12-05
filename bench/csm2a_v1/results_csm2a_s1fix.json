@@ -1,0 +1,170 @@
+{
+ "summary": {
+  "name": "csm2a_s1fix",
+  "prompts": 10,
+  "answered": 10,
+  "has_code": 7,
+  "runs": 3,
+  "passed": 0,
+  "by_gen": {
+   "gen_object_function": {
+    "n": 3,
+    "runs": 3,
+    "passed": 0
+   },
+   "gen_module": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_compound": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_picking": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_particles": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_instanced": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_keyboard": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   }
+  }
+ },
+ "rows": [
+  {
+   "id": 0,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 8 x cube -> BoxGeometry(1, 1, 1), half-height 0.5; color rose -> 0xf43f5e; material cartoon -> MeshToonMaterial.\nLayout: row of 8 along x, spacing 2.2. Animation: bounce: y = 0.5 + |sin(t * 1.9)| * 2.1.\nFloor: y = 0.5 + |sin| * 1.1: the half-height 0.5 keeps the bottom exactly on y = 0 at each landing.\nReturn { cubes, update(t) } from addCubes(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addCubes(scene) {\n  const geometry = new THREE.BoxGeometry(1, 1, 1);\n  const material = new THREE.MeshToonMaterial({ color: 0xfacc15 });\n  const cubes = [];\n  for (let i = 0; i < 8; i++) {\n    const cube = new THREE.Mesh(geometry, material);\n    cube.position.set((i - 3.5) * 3, 0.5, 0);\n    cube.castShadow = true;\n    scene.add(cube);\n    cubes.push(cube);\n  }\n\n  return {\n    cubes,\n    update(t) {\n      cubes.forEach((cube, i) => {\n        cube.position.y = 0.5 + Math.abs(Math.sin(t * 1.8 + i * 0.5)) * 2.1;\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 8 TorusGeometry color 0x6366f1 MeshStandardMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 1,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 12 x cube -> BoxGeometry(0.84, 0.84, 0.84), half-height 0.42; color: animated hue; material glossy -> MeshPhongMaterial.\nLayout: 4 x 4 grid, spacing 1.6. Animation: hue cycles with setHSL (each mesh owns its material).\nFloor: resting on the floor: y = half-height 0.42.\nReturn { cubes, update(t) } from buildCubes(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildCubes(scene) {\n  const geometry = new THREE.BoxGeometry(0.84, 0.84, 0.84);\n  const cubes = [];\n  for (let row = 0; row < 4; row++) {\n    for (let col = 0; col < 4; col++) {\n      const cube = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({ color: 0x374151, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 }));\n      cube.position.set((col - 1.5) * 1.6, 0.42, (row - 1.5) * 1.6);\n      cube.castShadow = true;\n      scene.add(cube);\n      cubes.push(cube);\n    }\n  }\n\n  return {\n    cubes,\n    update(t) {\n      cubes.forEach((cube, i) => {\n        cube.material.color.setHSL((t * 0.21 + i / 20) % 1, 0.75, 0.55);\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 12 BoxGeometry MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 2,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: { dodecahedron -> DodecahedronGeometry(0.5), vertices at radius 0.5; color lime -> 0x84cc16; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: circle of 5, radius 1.8. Animation: spin on y at 1.3 rad/s.\nFloor: resting on the floor: y = half-height 0.5.\nReturn { dodecas, update(t) } from addDodecahedrons(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addDodecahedrons(scene) {\n  const geometry = new THREE.DodecahedronGeometry(0.5);\n  const material = new THREE.MeshPhysicalMaterial({ color: 0x84cc16, roughness: 0.05, transmission: 1, thickness: 0.6 });\n  const dodecas = [];\n  for (let i = 0; i < 5; i++) {\n    const dodeca = new THREE.Mesh(geometry, material);\n    const angle = (i / 5) * Math.PI * 2;\n    dodeca.position.set(Math.cos(angle) * 1.8, 0.5, Math.sin(angle) * 1.8);\n    scene.add(dodeca);\n    dodecas.push(dodeca);\n  }\n  return { dodecas };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected >= 10 DodecahedronGeometry color 0x3b82f6 MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 3,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: circle -> SphereGeometry(1.2, 64, 32); custom ShaderMaterial (rings); colors rose -> 0xf43f5e as uColorA and lime -> 0x84cc16 as uColorB.\nShader: uniforms uTime (float), uColorA, uColorB (vec3). fragment: distance from vUv center -> sin(d * frequency - uTime * speed) rings mixing the colors; end with #include <colorspace_fragment> so the colors match their hex values on screen.\nLayout: single mesh, lowest point (bounding radius while spinning) stays above y = 0 at y = 1.3. Animation: update(t) sets material.uniforms.uTime.value = t; mesh.rotation.y spins.\nReturn { mesh, update(t) } from spawnRingsBall(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function spawnRingsBall(scene) {\n  const material = new THREE.ShaderMaterial({\n    uniforms: {\n      uTime: { value: 0 },\n      uColorA: { value: new THREE.Color(0x3b82f6) },\n      uColorB: { value: new THREE.Color(0x6b(0x6b7280) },\n    },\n    vertexShader: `\nvarying vec2 vUv;\nvarying vec3 vNormal;\nvarying vec3 vViewDir;\nvoid main() {\n  vUv = uv;\n  vNormal = normalize(normalMatrix * normal);\n  vec4 mv = modelViewMatrix * vec4(position, 1.0);\n  vViewDir = normalize(-mv.xyz);\n  gl_Position = projectionMatrix * mv;\n}\n`,\n    fragmentShader: `\nuniform float uTime;\nuniform vec3 uColorA;\nuniform vec3 uColorB;\nvarying vec2 vUv;\nvarying vec3 vNormal;\nvarying vec3 vViewDir;\nvoid main() {\n  float k = clamp(vUv.y + 0.2 ",
+   "pass": false,
+   "errors": [
+    "runtime error: missing ) after argument list"
+   ],
+   "runs": false
+  },
+  {
+   "id": 4,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: \nLily = 0.7; color lavender cel -> 0xc4b5fd; material cartoon -> MeshToonMaterial.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 0.7.\nScene: background 0x0f172a; lights HemisphereLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.\nExtras: shadowMap.enabled + light.castShadow + mesh.castShadow + floor.receiveShadow, resize: update camera.aspect, updateProjectionMatrix, renderer.setSize.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nconst scene = new THREE.Scene();\nscene.background = new THREE.Color(0x18181b);\n\nconst camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);\ncamera.position.set(0, 4, 8);\n\nconst renderer = new THREE.WebGLRenderer({ antialias: true });\nrenderer.setSize(window.innerWidth, window.innerHeight);\nrenderer.shadowMap.enabled = true;\nrenderer.shadowMap.type = THREE.PCFSoftShadowMap;\ndocument.body.appendChild(renderer.domElement);\n\nscene.add(new THREE.AmbientLight(0xffffff, 0.5));\nconst sun = new THREE.DirectionalLight(0xffffff, 1.8);\nsun.position.set(-4, 9, 5);\nsun.castShadow = true;\nscene.add(sun);\n\nconst floor = new THREE.Mesh(\n  new THREE.PlaneGeometry(40, 40),\n  new THREE.MeshStandardMaterial({ color: 0x14532d })\n);\nfloor.rotation.x = -Math.PI / 2;\nfloor.receiveShadow = true;\nscene.add(floor);\n\nconst geometry = new THREE.BoxGeometry(1, 0.8, 0.8);\nconst material = new THREE.MeshToonMaterial({ color: 0x00e5ff });\nconst boxs = [];\nfor (let i = 0; i < 8; i++) {\n  const box = new THREE.Mesh(geometry, material);\n  box.position.set((i - 3.5) * 1.9, 0.7, 0);\n  box.castShadow = true;\n  scene.add(box);\n  boxs.push(box);\n}\n\nwindow.addEventListener('re",
+   "pass": false,
+   "errors": [
+    "runtime error: Invalid or unexpected token"
+   ],
+   "runs": false
+  },
+  {
+   "id": 5,
+   "gen": "gen_compound",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: toy car: ama body (0xcbd5e1), light cabin, 4 black wheels.\nWheels: CylinderGeometry radius 0.33 rotated PI/2 on x so they roll along x, center at y = 0.33 (touching the floor). Body bottom sits at y = 0.33: center 0.63. Cabin on top at 1.21.\nAnimation: spin the wheels around their own axle (local y after the x rotation).\nGroup placed at (-2.1, 0, -2.3); everything rests on y = 0.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createCar(scene) {\n  const group = new THREE.Group();\n  const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 1.2), new THREE.MeshStandardMaterial({ color: 0xe7d7b1 }));\n  body.position.y = 0.67;\n  group.add(body);\n  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.5, 1.0), new THREE.MeshStandardMaterial({ color: 0xe7eb }));\n  cabin.position.set(-0.2, 1.24, 0);\n  group.add(cabin);\n  const wheelGeometry = new THREE.CylinderGeometry(0.33, 0.33, 0.25, 24);\n  const tire = new THREE.MeshStandardMaterial({ color: 0xe7eb }));\n  cabin, 0);\n  group.add(cabin, 0);\n  scene.add(group);\n  return { group };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: Unexpected token ')'"
+   ],
+   "runs": false
+  },
+  {
+   "id": 6,
+   "gen": "gen_picking",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nThe boy said to his friend, the small birds to help the birds. They were very happy to see the birds to the toy box. They were very happy and thanked the bird. They learned that it is good to help others when they are good to help others.\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 7,
+   "gen": "gen_particles",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nRequirements:  wrap by 15) + 4 wrap to 8 bulb (0x92400e) + bulb = 492400e + 15 = 56 bulb so it lights the ground.\nEach player: 56 - 15 = 495.\n</think>\nThe final answer is 5.\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 8,
+   "gen": "gen_instanced",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nThe boy spent $4 x 2 = $4, so the other kids in total amount of $4 x 4 = $16.\nThe total cost of the cost of the weekids is $16.\nThe total cost of the total cost of the total cost is $16.\nThe total cost of the total cost of $16.\nThe total cost of the total cost of the total cost is $16.\nThe total cost of the total cost of $16.\nThe total cost of the total amount is $16.\nThe total cost of the total cost of $16.\nThe total cost of the total cost is $16.\nThe total cost of the total cost of $16.\nThe total cost of the total cost of $16.\nThe total cost of the total cost of $16.\nThe total cost of the total cost of $16.\nThe total cost of the total cost of $16.\nThe total cost of the total cost of $16.\nThe total cost is $16.\nThe total cost of $16.\nThe total cost of $16.\nThe total cost of $16.\nThe $16. $16. $16. $16.$16.$16.$$16.$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 9,
+   "gen": "gen_keyboard",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: the cone (0x84cc16) the player moves with WASD and the arrow keys at 6 units/s, kept inside -8..8.\nTrack held keys in a Set via keydown/keyup on window; move by speed * dt (frame-rate independent, dt capped at 0.1 s).\nResting on the floor: y = half-height 0.5; clamp x/z with THREE.MathUtils.clamp.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addPlayer(scene) {\n  const player = new THREE.Mesh(\n    new THREE.ConeGeometry(0.5, 1.4, 32),\n    new THREE.MeshStandardMaterial({ color: 0xe7d7b1 })\n  );\n  player.position.y = 0.5;\n  player.castShadow = true;\n  scene.add(player);\n  const keys = new Set();\n  window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));\n  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));\n  let last = 0;\n\n  return {\n    player,\n    update(t) {\n      const dt = Math.min(t - last, 0.1);\n      last = t;\n      const step = 3 * dt;\n      if (keys.has('w') || keys.has('arrowup')) player.position.z -= step;\n      if (keys.has('s') || keys.has('arrowdown')) player.position.z += step;\n      if (keys.has('a') || keys.has('arrowleft')) player.position.x -= step;\n      if (keys.has('d') || keys.has('arrowright')) player.position.x += step;\n      pl",
+   "pass": false,
+   "errors": [
+    "runtime error: Unexpected end of input"
+   ],
+   "runs": false
+  }
+ ]
+}

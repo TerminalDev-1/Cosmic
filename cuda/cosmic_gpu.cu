@@ -769,7 +769,8 @@ __global__ void moe_topk_route_kernel(
     float* __restrict__ top_w,          // [N, K]
     float* __restrict__ probs_out,      // [N, E]
     int* __restrict__ exp_counts,       // [E]
-    int N, int E, int K
+    int N, int E, int K,
+    const float* __restrict__ sel_bias  // [E] expert balance bias, added for the top-k CHOICE only (NULL = none)
 ) {
     int row = blockIdx.x * blockDim.x + threadIdx.x;
     if (row >= N) return;
@@ -782,21 +783,23 @@ __global__ void moe_topk_route_kernel(
     float inv_sm = 1.0f / fmaxf(sm, 1e-12f);
     for (int e = 0; e < E; e++) { p[e] *= inv_sm; probs_out[(size_t)row * E + e] = p[e]; }
 
-    // Select Top-K experts
+    // Select Top-K experts by logit + balance bias (the bias only steers the choice; mixing weights stay the
+    // router's own softmax probabilities, renormalised over the chosen experts)
     int chosen[MAX_EXPERTS];
     float cw[MAX_EXPERTS];
     float wsum = 0.0f;
     for (int k = 0; k < K; k++) {
         int best_e = 0;
-        float best_p = -1.0f;
+        float best_s = -3.0e38f;
         for (int e = 0; e < E; e++) {
             int used = 0;
             for (int j = 0; j < k; j++) if (chosen[j] == e) used = 1;
-            if (!used && p[e] > best_p) { best_p = p[e]; best_e = e; }
+            float sc = lr[e] + (sel_bias ? sel_bias[e] : 0.0f);
+            if (!used && sc > best_s) { best_s = sc; best_e = e; }
         }
         chosen[k] = best_e;
-        cw[k] = best_p;
-        wsum += best_p;
+        cw[k] = p[best_e];
+        wsum += p[best_e];
     }
     float inv_w = 1.0f / fmaxf(wsum, 1e-8f);
     for (int k = 0; k < K; k++) {
@@ -1024,6 +1027,31 @@ __device__ __forceinline__ void m_store(int8_t* m, size_t idx, int valid, float 
     if (((threadIdx.x & 1) == 0) && valid) m[idx >> 1] = (int8_t)(uint8_t)(nib | (hi << 4));
 }
 
+// --step-stats: per-tensor max over blocks of (update RMS / lr) and of the raw gradient RMS (atomicMax on the
+// float bits, values are >= 0). Called by all 64 threads of the block; sm is a free 64-float shared buffer.
+__device__ __forceinline__ void opt_stat_block(float* stat, float dw, float lr, float g_rms, float* sm) {
+    __syncthreads();
+    sm[threadIdx.x] = dw * dw;
+    __syncthreads();
+    for (int st = 32; st > 0; st >>= 1) { if ((int)threadIdx.x < st) sm[threadIdx.x] += sm[threadIdx.x + st]; __syncthreads(); }
+    if (threadIdx.x == 0) {
+        float u = sqrtf(sm[0] / (float)VOPT_BLK) / fmaxf(lr, 1e-12f);
+        if (!isfinite(u)) u = 3.0e38f;
+        float gr = isfinite(g_rms) ? g_rms : 3.0e38f;
+        atomicMax((int*)&stat[0], __float_as_int(u));
+        atomicMax((int*)&stat[1], __float_as_int(gr));
+    }
+}
+__global__ void absmax_into_kernel(const float* __restrict__ x, size_t n, float* __restrict__ out) {
+    float mx = 0.0f;
+    for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x) {
+        float a = fabsf(x[i]);
+        mx = isfinite(a) ? fmaxf(mx, a) : 3.0e38f;
+    }
+    for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_down_sync(0xffffffffu, mx, o));
+    if ((threadIdx.x & 31) == 0) atomicMax((int*)out, __float_as_int(mx));
+}
+
 // ---------------------------------------------------------------------------
 // 6. COSMIC OPTIMIZER v4: Block-64 INT8 Momentum + FP16 Block RMS + BF16 SR
 //    + ZERO-VRAM Gradient Accumulation (0.00 B/param extra memory!)
@@ -1040,7 +1068,7 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     float lr, float beta1, float beta2,
     float bc1_inv, float bc2_sqrt_inv,
     float weight_decay, uint32_t step_seed,
-    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off, int m4
+    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off, int m4, float* __restrict__ stat
 ) {
     // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
     // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
@@ -1054,6 +1082,7 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     __shared__ float s_gclip;
     __shared__ float s_new_mscale;
     __shared__ float s_vhat;
+    __shared__ float s_grms;
 
     float g = valid ? grads[idx] : 0.0f;
     if (!isfinite(g)) g = 0.0f;
@@ -1065,6 +1094,7 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
     if (tid == 0) {
         int n_in_blk = (int)((blk_id * VOPT_BLK + VOPT_BLK <= count) ? VOPT_BLK : (count - blk_id * VOPT_BLK));
         float g_rms = sqrtf(sm_g2[0] / (float)(n_in_blk > 0 ? n_in_blk : 1));
+        s_grms = g_rms;
         s_gclip = (g_rms > 1.0f) ? (1.0f / (g_rms + 1e-6f)) : 1.0f;
         float g_rms_clipped = g_rms * s_gclip;
 
@@ -1106,14 +1136,17 @@ __global__ void cosmic_optimizer_v4_block64_kernel(
 
     // 3. Re-quantize INT8 momentum (unbiased SR); apply BF16-SR weight update ONLY on last micro-batch!
     m_store(m_i8, idx, valid, m / s_new_mscale, (step_seed * 0x9E3779B1u) ^ (uint32_t)(idx + rng_off) ^ 0x5bd1e995u, m4);
+    float dw = 0.0f;
     if (valid) {
         if (is_last_micro) {
             float w = __bfloat162float(w_bf16[idx]);
             float m_hat = m * bc1_inv;
             float w_new = w * (1.0f - lr * weight_decay) - lr * (m_hat / (s_vhat + 1e-7f));
             w_bf16[idx] = float_to_bf16_sr(w_new, step_seed ^ (uint32_t)(idx + rng_off));
+            dw = w_new - w;
         }
     }
+    if (stat && is_last_micro) opt_stat_block(stat, dw, lr, s_grms, sm_g2);
 }
 
 // Cosmic v0.7: Block-64 INT8 Master Weight Variant with Unbiased Stochastic Rounding!
@@ -1129,7 +1162,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     float bc1_inv, float bc2_sqrt_inv,
     float weight_decay, uint32_t step_seed,
     int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off, int m4,
-    uint8_t* __restrict__ sq_codes, const uint8_t* __restrict__ sq_lut
+    uint8_t* __restrict__ sq_codes, const uint8_t* __restrict__ sq_lut, float* __restrict__ stat
 ) {
     // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
     // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
@@ -1148,6 +1181,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     __shared__ float s_new_mscale;
     __shared__ float s_new_wscale;
     __shared__ float s_vhat;
+    __shared__ float s_grms;
 
     float g = valid ? grads[idx] : 0.0f;
     if (!isfinite(g)) g = 0.0f;
@@ -1158,6 +1192,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     if (tid == 0) {
         int n_in_blk = (int)((blk_id * VOPT_BLK + VOPT_BLK <= count) ? VOPT_BLK : (count - blk_id * VOPT_BLK));
         float g_rms = sqrtf(sm_g2[0] / (float)(n_in_blk > 0 ? n_in_blk : 1));
+        s_grms = g_rms;
         s_gclip = (g_rms > 1.0f) ? (1.0f / (g_rms + 1e-6f)) : 1.0f;
         float g_rms_clipped = g_rms * s_gclip;
 
@@ -1230,6 +1265,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
             __syncthreads();
             if (((tid & 1) == 0) && valid) sq_codes[idx >> 1] = (uint8_t)(sm_code[tid] | (sm_code[tid + 1] << 4));
         }
+        if (stat) opt_stat_block(stat, valid ? (w_new - w) : 0.0f, lr, s_grms, sm_g2);
     }
 }
 
@@ -1422,6 +1458,48 @@ static unsigned m4_i8_to_nib(int8_t q) {
     return k == 0 ? 0u : ((q < 0 ? 8u : 0u) | (unsigned)k);
 }
 
+// Expert balance bias (2026-12-05 spike fix): per layer / expert, added to the router logits for the top-k
+// choice only. After every training micro-step each layer moves it toward equal expert load:
+// b_e += gamma * clamp((mean - count_e) / mean, -1, 1), then re-centred to zero mean. Saved in checkpoints.
+static float* g_rbias_dev = NULL;                       // [MAX_LAYERS][MAX_EXPERTS] on the GPU
+static float g_rbias_h[MAX_LAYERS * MAX_EXPERTS];
+static float g_rbias_gamma = 0.01f;                     // --route-balance G (0 = frozen bias)
+static float g_router_lr_scale = 0.1f;                  // --router-lr S (router weights train at S x lr)
+static void rbias_ensure(void) {
+    if (!g_rbias_dev && G.E > 1) {
+        CUDA_CHECK(cudaMalloc(&g_rbias_dev, sizeof(g_rbias_h)));
+        CUDA_CHECK(cudaMemcpy(g_rbias_dev, g_rbias_h, sizeof(g_rbias_h), cudaMemcpyHostToDevice));
+    }
+}
+static void rbias_update(int l, const int* counts, int E, float inv_accum) {
+    if (g_rbias_gamma <= 0.0f || !g_rbias_dev) return;
+    float tot = 0.0f;
+    for (int e = 0; e < E; e++) tot += (float)counts[e];
+    if (tot <= 0.0f) return;
+    float mean = tot / (float)E, mb = 0.0f;
+    float* b = g_rbias_h + (size_t)l * MAX_EXPERTS;
+    for (int e = 0; e < E; e++) {
+        float err = (mean - (float)counts[e]) / mean;
+        err = fmaxf(-1.0f, fminf(1.0f, err));
+        b[e] += g_rbias_gamma * inv_accum * err;
+        mb += b[e];
+    }
+    mb /= (float)E;
+    for (int e = 0; e < E; e++) b[e] -= mb;
+    CUDA_CHECK(cudaMemcpyAsync(g_rbias_dev + (size_t)l * MAX_EXPERTS, b, (size_t)E * sizeof(float), cudaMemcpyHostToDevice, 0));
+}
+
+// --step-stats state (see cosmic_gpu_set_step_stats)
+#define STAT_MAX 8192
+static FILE* g_stat_fp = NULL;
+static float* g_stat_dev = NULL;   // [STAT_MAX][2]: max update RMS / lr, max raw gradient RMS
+static float* g_act_dev = NULL;    // [0] = lm logit absmax, [1 + l] = router logit absmax of layer l
+static float* g_stat_cur = NULL;   // this run_opt_step's slot (NULL = off)
+static int g_stat_n = 0;
+static int g_stat_live = 0;      // set only inside a stats-collecting train step
+static size_t g_stat_woff[STAT_MAX];
+static int g_cnt_min[MAX_LAYERS], g_cnt_max[MAX_LAYERS];
+
 // One optimizer launch over [e0, e0 + ne) of a tensor (block-aligned), momentum at m / ms / vr.
 static void opt_launch(size_t w_off, size_t blk_off, size_t e0, size_t ne, int8_t* m, __half* ms, __half* vr,
     float lr, float wd, float b1, float b2, float bc1_inv, float bc2_sqrt_inv, uint32_t seed,
@@ -1436,12 +1514,12 @@ static void opt_launch(size_t w_off, size_t blk_off, size_t e0, size_t ne, int8_
         cosmic_optimizer_v4_i8w_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
             wp, G.w_scale + (blk_off - G.trunk_blocks) + b0, G.grad_scratch + e0,
             m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-            is_first_micro, is_last_micro, inv_accum, e0, g_m4, codes, lut);
+            is_first_micro, is_last_micro, inv_accum, e0, g_m4, codes, lut, g_stat_cur);
     } else {
         cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
             G.params_bf16 + w_off + e0, G.grad_scratch + e0,
             m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-            is_first_micro, is_last_micro, inv_accum, e0, g_m4);
+            is_first_micro, is_last_micro, inv_accum, e0, g_m4, g_stat_cur);
     }
 }
 
@@ -1460,6 +1538,8 @@ static void run_opt_step(
     int is_first_micro, int is_last_micro, float inv_accum
 ) {
     size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+    g_stat_cur = NULL;
+    if (g_stat_live && is_last_micro && g_stat_n < STAT_MAX) { g_stat_woff[g_stat_n] = w_off; g_stat_cur = g_stat_dev + 2 * (size_t)g_stat_n; g_stat_n++; }
     if (g_m4 && ((w_off | cnt) & 1)) { fprintf(stderr, "[FATAL] --opt4 needs even tensor offsets/sizes\n"); exit(1); }
     // SQ: the INT8 master moves only when the weights change (last micro-step)
     int sq_w = G.use_sq && w_off >= G.trunk_params && is_last_micro;
@@ -1636,7 +1716,8 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
         linear_fwd_bf16_in(G.h2_bf16, G.off_router[l], G.blk_router[l], G.moe_r_logits, N, D, E);
         CUDA_CHECK(cudaMemset(G.moe_exp_counts, 0, (size_t)E * sizeof(int)));
         moe_topk_route_kernel<<<(N + blk - 1) / blk, blk>>>(
-            G.moe_r_logits, G.moe_top_idx, G.moe_top_w, G.moe_probs, G.moe_exp_counts, N, E, K);
+            G.moe_r_logits, G.moe_top_idx, G.moe_top_w, G.moe_probs, G.moe_exp_counts, N, E, K,
+            g_rbias_dev ? g_rbias_dev + (size_t)l * MAX_EXPERTS : NULL);
         if (g_route_cap)
             CUDA_CHECK(cudaMemcpyAsync(g_route_cap + (size_t)l * N * K, G.moe_top_idx, (size_t)N * K * sizeof(int), cudaMemcpyDeviceToDevice, 0));
 
@@ -1684,6 +1765,7 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
 
 static void forward_pass(int B, int T, const uint16_t* d_idx, int track_stats, int save_ckpts) {
     int N = B * T, D = G.D, blk = 256;
+    rbias_ensure();
     size_t nd = (size_t)N * D;
     const __nv_bfloat16* w_emb = get_w_bf16(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, G.w_stage_bf16);
     const __nv_bfloat16* w_c5  = get_w_bf16(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, G.w_stage2_bf16);
@@ -2687,6 +2769,104 @@ EXPORT void cosmic_gpu_eval_accuracy(const uint16_t* h_idx, const uint16_t* h_tg
 
 // Micro-batch training step with Zero-VRAM Gradient Accumulation!
 // micro_idx in [0 .. accum_steps - 1]
+// Tensor group of a parameter offset (for --step-stats).
+enum { SG_EMB, SG_CONV5, SG_LMHEAD, SG_NORM, SG_MEM_UG, SG_MEM_OUT, SG_KN_IN, SG_KN_OUT, SG_SLOTS, SG_ROUTER, SG_EXP_GU, SG_EXP_DOWN, SG_N };
+static const char* SG_NAME[SG_N] = { "emb", "conv5", "lm_head", "norm", "mem_ug", "mem_out", "kn_in", "kn_out", "slots", "router", "exp_gu", "exp_down" };
+static int stat_group(size_t w, int* layer) {
+    *layer = -1;
+    if (w == G.off_tok_emb) return SG_EMB;
+    if (w == G.off_emb_conv5) return SG_CONV5;
+    if (w == G.off_lm_head) return SG_LMHEAD;
+    if (w == G.off_ln_f_w) return SG_NORM;
+    for (int l = 0; l < G.L; l++) {
+        *layer = l;
+        if (w == G.off_ln1_w[l] || w == G.off_ln2_w[l]) return SG_NORM;
+        if (w == G.off_mem_ug[l]) return SG_MEM_UG;
+        if (w == G.off_mem_out[l]) return SG_MEM_OUT;
+        if (w == G.off_kn_in[l]) return SG_KN_IN;
+        if (w == G.off_kn_out[l]) return SG_KN_OUT;
+        if (G.SLOTS_M > 0 && (w == G.off_sl_in[l] || w == G.off_sl_out[l])) return SG_SLOTS;
+        if (G.E > 1 && w == G.off_router[l]) return SG_ROUTER;
+        for (int e = 0; e < G.E; e++) {
+            if (w == G.off_ffn_gu[l][e]) return SG_EXP_GU;
+            if (w == G.off_ffn_down[l][e]) return SG_EXP_DOWN;
+        }
+    }
+    *layer = -1;
+    return SG_NORM;
+}
+
+// One CSV line per optimizer step: per group max(update RMS / lr) and max raw gradient RMS (+ worst layer),
+// lm-head / router logit absmax, expert load min/max.
+static void step_stats_write(float loss_bits, float lr, int N) {
+    static float h_stat[STAT_MAX * 2];
+    float h_act[MAX_LAYERS + 1];
+    CUDA_CHECK(cudaMemcpy(h_stat, g_stat_dev, (size_t)g_stat_n * 2 * sizeof(float), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(h_act, g_act_dev, (size_t)(G.L + 1) * sizeof(float), cudaMemcpyDeviceToHost));
+    static int header = 0;
+    if (!header) {
+        fprintf(g_stat_fp, "step,loss_bits,lr,lm_logit_absmax,router_logit_absmax,router_layer,cnt_min,cnt_max,tokens");
+        for (int gi = 0; gi < SG_N; gi++) fprintf(g_stat_fp, ",%s_upd,%s_upd_layer,%s_grms", SG_NAME[gi], SG_NAME[gi], SG_NAME[gi]);
+        fprintf(g_stat_fp, "\n");
+        header = 1;
+    }
+    float gu[SG_N], gg[SG_N]; int gl[SG_N];
+    for (int gi = 0; gi < SG_N; gi++) { gu[gi] = 0.0f; gg[gi] = 0.0f; gl[gi] = -1; }
+    for (int i = 0; i < g_stat_n; i++) {
+        int layer; int gi = stat_group(g_stat_woff[i], &layer);
+        if (h_stat[2 * i] > gu[gi]) { gu[gi] = h_stat[2 * i]; gl[gi] = layer; }
+        if (h_stat[2 * i + 1] > gg[gi]) gg[gi] = h_stat[2 * i + 1];
+    }
+    float rmax = 0.0f; int rl = -1, cmin = 1 << 30, cmax = 0;
+    for (int l = 0; l < G.L; l++) {
+        if (G.E > 1) {
+            if (h_act[1 + l] > rmax) { rmax = h_act[1 + l]; rl = l; }
+            if (g_cnt_min[l] < cmin) cmin = g_cnt_min[l];
+            if (g_cnt_max[l] > cmax) cmax = g_cnt_max[l];
+        }
+    }
+    if (G.E <= 1) { cmin = 0; cmax = 0; }
+    fprintf(g_stat_fp, "%d,%.5f,%.3e,%.3f,%.3f,%d,%d,%d,%d", G.step, loss_bits, lr, h_act[0], rmax, rl, cmin, cmax, N * G.TOP_K);
+    for (int gi = 0; gi < SG_N; gi++) fprintf(g_stat_fp, ",%.4g,%d,%.4g", gu[gi], gl[gi], gg[gi]);
+    fprintf(g_stat_fp, "\n");
+    fflush(g_stat_fp);
+}
+
+EXPORT void cosmic_gpu_set_route_balance(float gamma, float router_lr_scale) {
+    if (gamma >= 0.0f) g_rbias_gamma = gamma;
+    if (router_lr_scale > 0.0f) g_router_lr_scale = router_lr_scale;
+}
+
+// Trailing checkpoint section "RBIA" + L x E floats (expert balance bias). Old loaders stop reading before it;
+// old checkpoints without it load with a zero bias.
+static int rbias_write(FILE* fp) {
+    if (G.E <= 1) return 0;
+    uint32_t mg = 0x41494252u; // "RBIA"
+    if (fwrite(&mg, sizeof(uint32_t), 1, fp) != 1) return -6;
+    for (int l = 0; l < G.L; l++)
+        if (fwrite(g_rbias_h + (size_t)l * MAX_EXPERTS, sizeof(float), (size_t)G.E, fp) != (size_t)G.E) return -6;
+    return 0;
+}
+static void rbias_read(FILE* fp) {
+    memset(g_rbias_h, 0, sizeof(g_rbias_h));
+    uint32_t mg = 0;
+    if (G.E > 1 && fread(&mg, sizeof(uint32_t), 1, fp) == 1 && mg == 0x41494252u) {
+        for (int l = 0; l < G.L; l++)
+            if (fread(g_rbias_h + (size_t)l * MAX_EXPERTS, sizeof(float), (size_t)G.E, fp) != (size_t)G.E) {
+                memset(g_rbias_h, 0, sizeof(g_rbias_h)); break;
+            }
+    }
+    if (g_rbias_dev) CUDA_CHECK(cudaMemcpy(g_rbias_dev, g_rbias_h, sizeof(g_rbias_h), cudaMemcpyHostToDevice));
+}
+
+EXPORT void cosmic_gpu_set_step_stats(const char* path) {
+    if (g_stat_fp) { fclose(g_stat_fp); g_stat_fp = NULL; }
+    if (path && path[0]) {
+        g_stat_fp = fopen(path, "w");
+        if (!g_stat_fp) fprintf(stderr, "[WARN] --step-stats: cannot open %s\n", path);
+    }
+}
+
 EXPORT float cosmic_gpu_train_micro_step(
     const uint16_t* h_idx, const uint16_t* h_tgt,
     float lr, float wd, int micro_idx, int accum_steps,
@@ -2704,8 +2884,21 @@ EXPORT float cosmic_gpu_train_micro_step(
     CUDA_CHECK(cudaMemset(G.d_recalls, 0, sizeof(int)));
     CUDA_CHECK(cudaMemset(G.d_wipes, 0, sizeof(int)));
 
+    int stats = (g_stat_fp != NULL) && is_last;
+    if (stats) {
+        if (!g_stat_dev) {
+            CUDA_CHECK(cudaMalloc(&g_stat_dev, (size_t)STAT_MAX * 2 * sizeof(float)));
+            CUDA_CHECK(cudaMalloc(&g_act_dev, (size_t)(MAX_LAYERS + 1) * sizeof(float)));
+        }
+        g_stat_n = 0;
+        g_stat_live = 1;
+        CUDA_CHECK(cudaMemset(g_stat_dev, 0, (size_t)STAT_MAX * 2 * sizeof(float)));
+        CUDA_CHECK(cudaMemset(g_act_dev, 0, (size_t)(MAX_LAYERS + 1) * sizeof(float)));
+    }
+
     // 1. Forward pass saving ONLY BF16 layer-input checkpoints x_ckpt[0..L]!
     forward_pass(B, T, G.d_idx, 1, 1);
+    if (stats) absmax_into_kernel<<<256, 256>>>(G.logits, (size_t)N * G.V, g_act_dev);
 
     if (is_last) G.step++;
     int eff_step = G.step > 0 ? G.step : 1;
@@ -2754,6 +2947,12 @@ EXPORT float cosmic_gpu_train_micro_step(
             }
             CUDA_CHECK(cudaMemset(G.t3, 0, nd * sizeof(float)));
             CUDA_CHECK(cudaMemset(G.moe_d_top_w, 0, (size_t)N * K * sizeof(float)));
+            if (stats) {
+                absmax_into_kernel<<<64, 256>>>(G.moe_r_logits, (size_t)N * E, g_act_dev + 1 + l);
+                int mn = h_counts[0], mx = h_counts[0];
+                for (int e = 1; e < E; e++) { if (h_counts[e] < mn) mn = h_counts[e]; if (h_counts[e] > mx) mx = h_counts[e]; }
+                g_cnt_min[l] = mn; g_cnt_max[l] = mx;
+            }
 
             for (int e = 0; e < E; e++) {
                 int M = h_counts[e];
@@ -2803,7 +3002,9 @@ EXPORT float cosmic_gpu_train_micro_step(
                 G.moe_r_logits, G.moe_probs, G.moe_top_idx, G.moe_top_w, G.moe_d_top_w, G.moe_exp_counts,
                 G.moe_d_r_logits, N, E, K, 0.01f, 0.002f);
             linear_bwd_bf16in_and_step(G.moe_d_r_logits, G.h2_bf16, G.off_router[l], G.blk_router[l],
-                G.t3, N, D, E, 1, lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
+                G.t3, N, D, E, 1, lr * g_router_lr_scale, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first, is_last, inv_accum);
+            // this layer's routing is done for this micro-step (forward + recompute used the same bias): rebalance
+            rbias_update(l, h_counts, E, inv_accum);
         }
 
         rmsnorm_bwd_dx_kernel<<<N, 128, 128 * sizeof(float)>>>(
@@ -2864,6 +3065,9 @@ EXPORT float cosmic_gpu_train_micro_step(
     CUDA_CHECK(cudaMemcpy(&hw, G.d_wipes, sizeof(int), cudaMemcpyDeviceToHost));
     if (out_recalls) *out_recalls = hr;
     if (out_wipes) *out_wipes = hw;
+    g_stat_cur = NULL;
+    g_stat_live = 0;
+    if (stats) step_stats_write(h_loss / 0.69314718f, lr, N);
     return h_loss / 0.69314718f;
 }
 
@@ -3057,6 +3261,7 @@ EXPORT int cosmic_gpu_save_ckpt(const char* path) {
         rc |= stream_d2f(fp, G.m_scale, G.num_blocks * sizeof(__half));
         rc |= stream_d2f(fp, G.v_rms,   G.num_blocks * sizeof(__half));
     }
+    rc |= rbias_write(fp);
     fclose(fp);
     return rc;
 }
@@ -3106,6 +3311,7 @@ EXPORT int cosmic_gpu_load_ckpt(const char* path) {
         rc |= stream_f2d(fp, G.m_scale, G.num_blocks * sizeof(__half));
         rc |= stream_f2d(fp, G.v_rms,   G.num_blocks * sizeof(__half));
     }
+    if (rc == 0) rbias_read(fp);
     fclose(fp);
     if (rc == 0) sq_refresh_all(); // SQ: palettes + codes from the loaded INT8 masters
     return rc == 0 ? G.step : rc;
@@ -3384,6 +3590,8 @@ EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rm
     }
 
     free(h_w); free(out_buf);
+    if (rbias_write(fp) != 0) { fclose(fp); return -4; }
+    total_bytes += G.E > 1 ? sizeof(uint32_t) + (size_t)G.L * G.E * sizeof(float) : 0;
     fclose(fp);
     if (out_rmse) *out_rmse = sqrt(sq_err / (double)G.num_params);
     if (out_mb)   *out_mb   = (double)total_bytes / (1024.0 * 1024.0);
@@ -3464,6 +3672,7 @@ EXPORT int cosmic_gpu_load_codebook(const char* path) {
         done += n;
     }
     free(h_w); free(in_buf);
+    rbias_read(fp);
     fclose(fp);
     sq_refresh_all();
     return 0;

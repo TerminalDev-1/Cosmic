@@ -70,6 +70,10 @@ extern "C" {
     /// 4-bit momentum (--opt4). Call before cosmic_gpu_init.
     pub fn cosmic_gpu_set_m4(on: i32);
     pub fn cosmic_gpu_set_moe_async(on: i32);
+    /// Expert balance bias step (gamma, < 0 = keep) and router LR multiplier (<= 0 = keep). Defaults 0.01 / 0.1.
+    pub fn cosmic_gpu_set_route_balance(gamma: f32, router_lr_scale: f32);
+    /// --step-stats: per-step optimizer / logit / expert-load diagnostics CSV (null or empty = off).
+    pub fn cosmic_gpu_set_step_stats(path: *const std::os::raw::c_char);
     /// Optimizer steps taken by experts that got zero tokens on the first / last micro-step (spike-fix diagnostic).
     pub fn cosmic_gpu_zero_tok_stats(first: *mut u64, last: *mut u64);
     /// 4-bit momentum codec test (unbiasedness, level round trip, checkpoint conversion); returns failed checks.

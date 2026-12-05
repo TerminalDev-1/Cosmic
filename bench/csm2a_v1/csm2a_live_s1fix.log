@@ -1,0 +1,171 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.60s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-1821.ccosmic @ step=825
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: I'm CSM2A-1.5B, a language model built by Talmeez Ahmad. I'm the first model trained on CSM2A, the second generation of the Cosmic architecture, written from scratch in pure Rust and CUDA.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: CSM2A-1.5B has about 1.5 billion parameters. It's a sparse mixture of experts: each layer has 14 experts and each token only uses 2 of them, so only about 0.3 billion parameters do the work for any one token.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: <think>
+Requirements: toy car: am body (0xfbbf24), light cabin, 4 black wheels.
+Wheels: CylinderGeometry radius 0.33 rotated PI/2 on x so they roll along x, centered at y = 0.33 (touching the floor). Body bottom sits at y = 0.33: center 0.63. Cabin on top at 1.18.
+Animation: spin the wheels around their own axle (local y after the x rotation).
+Group placed at (-1.3, 0, -1.3); everything rests on y = 0.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createCar(scene) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 1.2), new THREE.MeshStandardMaterial({ color: 0xe7d7b1 }));
+  body.position.y = 0.66;
+  group.add(body);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.5, 1.0), new
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: Tell me a short story.
+Assistant: Once upon a time, there was a big hole in the woods. The house was very happy and loved to play with his friends. One day, the small cat saw a big tree with a big smile. The cat was very happy and wanted to play with the big ball.
+The cat said, "I can help you, little cat!" The cat was happy and said, "Thank you, cat!" The cat and the smiled and played together all day.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Why is the sky blue during the day?
+Assistant: <think>
+The range produces the driver and I was trained from scratch on a single 8 GB GPU. My weights were trained directly in 4 bits with Cosmic Quantization, instead of being compressed after training, which is how a model my size fits on a card that small.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createDust(scene) {
+  const count = 3000;
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 30;
+    positions[i * 3 + 1] = Math.random() * 6;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 16;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const material = new THREE.PointsMaterial({ color: 0xe
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: ```python
+def is_palindrome(str):
+    if n == 0:
+        return 1
+    else:
+        return True
+
+print(is_palindrome(str))
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 6>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: ```python
+def sum_ode(num):
+    return num + num / 2
+
+# Output
+# The Fibonacci
+# Driver Code 
+# Driver code 
+# Driver code
+#  
+# Driver code
+#  
+# Driver code
+#  
+# Driver code
+#  
+# Driver code
+# 
+# Driver code
+# 
+# Driver code
+# 
+# Driver code
+# 
+# Driver code
+# 
+# D
+# code
+# 
+# D
+# code
+# 
+# 
+# 
+# 
+# 
+# 
+# # # # 
+# 
+# 
+# 
+# # # 
+# 
+# 
+# 
+# 
+# 
+# # # # # # #
+#
+# # # # # # # # # #
+# # ########################################################################################################
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 7>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Prompt facts: <think>
+apples.
+starts starts with 3 apples. Eapples.
+</think>
+Maya 3 apples.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 8>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: spheres (SphereGeometry(0.4, 32, 16), radius 0.4), base color white -> 0xffffff, click color gray -> 0x6b7280.
+Each mesh gets its OWN material so recoloring one does not recolor all of them.
+Picking: on 'pointerdown' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.
+The function needs camera and renderer, so it takes (scene, camera, renderer).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addClickableSpheres(scene, camera, renderer) {
+  const geometry = new THREE.SphereGeometry(0.75, 32, 16);
+  const balls = [];
+  for (let i = 0; i < 5; i++) {
+    const ball = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.4, metalness: 0.2 }));
+    ball.position.set((i - 2) * 1.3, 0.4, 0
+<<<COSMIC_END>>>

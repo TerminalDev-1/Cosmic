@@ -1015,6 +1015,21 @@ fn main() {
             let tv: f32 = args[i + 1].parse().unwrap_or(0.25);
             TEMP_BITS.store(tv.max(1e-4).to_bits(), std::sync::atomic::Ordering::Relaxed);
             i += 2;
+        } else if (args[i] == "--route-balance" || args[i] == "--router-lr") && i + 1 < args.len() {
+            #[cfg(feature = "gpu")]
+            {
+                let v: f32 = args[i + 1].parse().expect("bad value");
+                let (g, r) = if args[i] == "--route-balance" { (v, -1.0) } else { (-1.0, v) };
+                unsafe { gpu_ffi::cosmic_gpu_set_route_balance(g, r); }
+            }
+            i += 2;
+        } else if args[i] == "--step-stats" && i + 1 < args.len() {
+            #[cfg(feature = "gpu")]
+            {
+                let cp = std::ffi::CString::new(args[i + 1].as_str()).expect("bad --step-stats path");
+                unsafe { gpu_ffi::cosmic_gpu_set_step_stats(cp.as_ptr()); }
+            }
+            i += 2;
         } else if (args[i] == "--cq-refit" || args[i] == "--sq-refit") && i + 1 < args.len() {
             CQ_REFIT.store(args[i + 1].parse().unwrap_or(100), std::sync::atomic::Ordering::Relaxed);
             i += 2;

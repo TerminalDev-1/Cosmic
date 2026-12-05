@@ -20,3 +20,5 @@ cuda/*.lib
 data/
 __pycache__/
 *.pyc
+.tools/
+paper/_view.html

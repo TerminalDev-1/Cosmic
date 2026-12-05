@@ -1,0 +1,472 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\setlist{nosep,leftmargin=1.5em}
+
+% ---- Stage 1 (CSM2A-1.5B) numbers: filled in from the verified run logs ----
+\input{stage1_numbers.tex}
+
+\newcommand{\plain}[1]{\par\smallskip\noindent\textit{In plain words:} #1\par\smallskip}
+
+\title{\textbf{Cosmic: Attention-Free Streaming Sparse Language Models\\Trained From Scratch on a Single 8\,GB GPU}}
+\author{Talmeez Ahmad}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We present \emph{Cosmic}, a language-model architecture and training engine written from scratch in Rust and CUDA,
+with no self-attention, no key--value cache and no deep-learning framework. Each Cosmic layer replaces token-to-token
+attention with two constant-cost paths: \emph{Scoped Attention}, a gated per-channel recurrence whose half-lives span
+2 to 1{,}024 tokens, and \texttt{knowledge.rs}, a weight-free recall bus that looks up the hidden state that followed
+the previous occurrence of the current token. Capacity comes from a sparse mixture of SwiGLU experts with top-2 routing.
+To fit billions of parameters on one consumer GPU, we pair the model with \emph{Cosmic Optimizer v4} (block-64 INT8 or
+4-bit momentum, zero-memory gradient accumulation, optimizer state in host RAM) and \emph{Cosmic Quantization} (CQ),
+which trains expert weights directly as 4-bit codes into a learned per-tensor palette (0.53 bytes per weight on the GPU).
+With these, a 6.14B-parameter model trains in 5.00\,GB of VRAM and a 4.13B model in 3.94\,GB on an RTX 4060 Ti.
+We also report a root-cause analysis of the loss spikes seen when training our first model on the second-generation
+engine, \textbf{CSM2A-1.5B}: two optimizer bugs and a router collapse, fixed by an expert-balance bias and a slower router.
+\StageOneAbstract{}
+We report negative results as plainly as positive ones, including a 4B model whose loss kept falling while it still
+failed to follow prompts.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+Self-attention lets every token look at every earlier token. That is powerful, but its cost grows with the length of
+the context, and at inference it needs a key--value cache that also grows with every token. On a single consumer GPU
+with 8\,GB of memory, these costs decide how large a model can be and how many tokens it can be trained on.
+
+Cosmic starts from a different constraint: \emph{the cost of processing one token must not depend on how many tokens
+came before it.} A Cosmic layer carries a fixed-size state forward in time, the way a recurrent network does, and adds
+a direct lookup into the past keyed by token identity. Neither path compares the current token against the whole
+history.
+
+The second constraint is hardware. Every experiment in this paper ran on one NVIDIA RTX 4060 Ti with 8\,GB of VRAM,
+16\,GB of system RAM and a PCIe link between them. Most of our engineering went into fitting large sparse models into
+that box without making them too slow to train.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item An attention-free layer (\S\ref{sec:arch}) combining a multi-timescale gated recurrence (Scoped Attention), an
+induction-style token-keyed recall bus (\texttt{knowledge.rs}), a learned internal state-compaction rule (WIPE) and a
+sparse top-2 mixture of SwiGLU experts.
+\item A memory-lean training system (\S\ref{sec:system}): block-64 quantized momentum with gradient accumulation
+directly into the quantized state, optimizer state streamed from host RAM with overlapped copies, and Cosmic
+Quantization, which trains the expert weights as 4-bit palette codes rather than compressing them afterwards.
+\item A diagnosis of MoE training spikes (\S\ref{sec:spikes}) that found two silent optimizer bugs and a router-collapse
+mechanism, with fixes and a per-step diagnostic that shows the mechanism directly.
+\item An honest account of results (\S\ref{sec:exp}), including the engine's own bugs we found along the way and a model
+whose loss improved while its prompt following did not.
+\end{enumerate}
+
+% =====================================================================
+\section{Related Work}
+% =====================================================================
+\paragraph{Attention and its alternatives.} The Transformer \cite{vaswani2017attention} made self-attention the
+default sequence mixer. Linear attention \cite{katharopoulos2020transformers}, RWKV \cite{peng2023rwkv},
+RetNet \cite{sun2023retentive} and state-space models such as S4 \cite{gu2022s4} and Mamba \cite{gu2023mamba} replace
+the quadratic comparison with a recurrent state of fixed size. Scoped Attention belongs to this family: it is a gated,
+diagonal recurrence. Its distinguishing choice is a fixed log-spaced bank of half-lives per channel, with the gate only
+scaling the forget rate inside a bounded range.
+
+\paragraph{Recall.} Recurrent models are known to struggle with exact recall of earlier tokens \cite{arora2024zoology}.
+Induction heads \cite{olsson2022induction} solve this inside attention by finding the previous occurrence of the current
+token and copying what followed it. \texttt{knowledge.rs} hard-codes that lookup as a weight-free table indexed by
+token ID, so the model only has to learn what to store and how to use it.
+
+\paragraph{Mixture of experts.} Sparse expert layers \cite{shazeer2017outrageously,lepikhin2021gshard,fedus2022switch}
+scale parameters without scaling per-token compute. Load-balancing losses \cite{fedus2022switch} and the router
+z-loss \cite{zoph2022stmoe} are the standard stabilisers; DeepSeek-V3 \cite{deepseekai2024v3} balances load with a
+per-expert bias that affects only expert selection. Our fix in \S\ref{sec:spikes} uses the same idea.
+
+\paragraph{Memory-efficient training.} 8-bit optimizers \cite{dettmers2022optimizers} quantize optimizer state
+block-wise; ZeRO-Offload \cite{ren2021zerooffload} moves it to host memory; QLoRA \cite{dettmers2023qlora} stores
+frozen weights in 4 bits. Cosmic Optimizer v4 combines block-wise quantized state with host offload, and Cosmic
+Quantization keeps \emph{trainable} weights in 4 bits on the GPU, with a higher-precision master in host RAM.
+
+% =====================================================================
+\section{Architecture}\label{sec:arch}
+% =====================================================================
+A Cosmic model maps a sequence of token IDs $x_1,\dots,x_T$ (a 6{,}144-entry byte-pair vocabulary) to next-token
+probabilities. It is a stack of $L$ residual layers between an input stem and an output head.
+
+\subsection{Input stem}
+Each token is embedded and mixed with the four tokens before it through a learned per-channel causal filter:
+\begin{equation}
+h^{(0)}_t = \sum_{k=0}^{4} c_k \odot E[x_{t-k}],
+\end{equation}
+where $E$ is the embedding table and $c_k\in\mathbb{R}^D$ are learned weights ($\odot$ is element-wise product).
+\plain{each token starts as a blend of its own embedding and its four predecessors', weighted per feature.}
+
+\subsection{The Cosmic layer}
+Each layer applies, with RMSNorm \cite{zhang2019rmsnorm} before each half,
+\begin{align}
+a_t &= \mathrm{RMSNorm}(h_t), \\
+m_t &= h_t + W_{\text{mo}}\,\mathrm{Scoped}(a)_t + W_{\text{ko}}\,\mathrm{Recall}(a)_t, \\
+h'_t &= m_t + \mathrm{MoE}(\mathrm{RMSNorm}(m_t)).
+\end{align}
+There is no step in which position $t$ is compared against all earlier positions.
+
+\paragraph{Scoped Attention.} A single matrix produces a candidate value $u_t$ and a gate $g_t$ for each of the $D$
+channels: $[u_t; \tilde g_t] = W_{\text{ug}}\,a_t$, $g_t=\sigma(\tilde g_t)$. Channel $d$ has a fixed base half-life
+$\ell_d = 2\cdot 512^{\,d/(D-1)}$ tokens, log-spaced from 2 to 1{,}024, and base retention
+$\alpha_d = 2^{-1/\ell_d}$. The state update is
+\begin{equation}
+f_{t,d} = (1-\alpha_d)\,(0.25 + 1.75\,g_{t,d}),\qquad
+s_{t,d} = (1-f_{t,d})\,s_{t-1,d} + f_{t,d}\,u_{t,d}.
+\end{equation}
+\plain{every channel is a running average with its own memory span. Fast channels remember a couple of tokens, slow
+ones about a thousand. The gate can make a channel forget faster (up to $2\times$) or slower (down to $0.25\times$) for
+the current token, but it can never erase the channel's characteristic span.}
+
+An earlier version multiplied the retention itself by the gate, which at initialisation cut even the slowest channel's
+half-life to about 3.6 tokens; scaling only the forget rate fixed this (Appendix~\ref{app:history}).
+
+\paragraph{WIPE.} Every 128 positions, any channel whose state magnitude exceeds 3.5 is shrunk by a factor of 0.65.
+The backward pass replays the forward in full precision so that the same WIPE decisions are made, and differentiates
+through the shrink. \plain{a built-in safety valve that stops slow memory channels from drifting to huge values.}
+
+\paragraph{Recall (\texttt{knowledge.rs}).} A projection gives a $K$-dimensional ``role'' vector $r_t = W_{\text{ki}} a_t$
+(we use $K=128$). For each position, the recall bus finds $p(t)$, the position right \emph{after} the most recent
+earlier occurrence of the token $x_t$, and returns
+\begin{equation}
+\mathrm{Recall}(a)_t = \frac{r_{p(t)}}{1 + 0.0025\,(t-p(t))},
+\end{equation}
+or zero if $x_t$ has not appeared before. The table that stores $p(\cdot)$ has one entry per vocabulary item and lives
+in GPU shared memory (16\,KB for 8{,}192 entries), so the lookup costs the same at token 10 and token 10{,}000.
+\plain{if the current word appeared before, the model gets back what it was thinking just after that earlier
+appearance, slightly faded with distance. This is the ``copy what came next last time'' trick that attention models
+learn on their own, built in.}
+
+\paragraph{Sparse mixture of experts.} The feed-forward half is a set of $E$ SwiGLU experts
+\cite{shazeer2020glu}. A router $W_r$ scores the experts, $z_t = W_r\,b_t$ with $b_t=\mathrm{RMSNorm}(m_t)$; the two
+highest-scoring experts are run and their outputs are mixed by the softmax probabilities renormalised over the chosen
+pair:
+\begin{equation}
+\mathrm{MoE}(b_t) = \sum_{e\in \mathcal{S}_t} \frac{p_{t,e}}{\sum_{j\in\mathcal{S}_t} p_{t,j}}\,
+\mathrm{FFN}_e(b_t),\qquad p_t=\mathrm{softmax}(z_t),\quad
+\mathcal{S}_t = \operatorname{top2}_e\,(z_{t,e} + \beta_e).
+\end{equation}
+The bias $\beta$ is the load-balancing term introduced in \S\ref{sec:spikes}; it affects which experts are chosen but
+not how their outputs are weighted. Training adds a load-balancing loss \cite{fedus2022switch} with weight 0.01 and a
+router z-loss \cite{zoph2022stmoe} with weight 0.002.
+
+\subsection{Causality check}
+Every run starts with a test that perturbs future tokens and measures the change in earlier outputs
+(\texttt{past\_diff}); a run is only trusted if this is exactly $0$. Every result in this paper passed it.
+
+% =====================================================================
+\section{Training System}\label{sec:system}
+% =====================================================================
+\subsection{Cosmic Optimizer v4}
+Parameters are grouped in blocks of 64. Each block keeps a quantized first moment (INT8, or 4 bits with
+\texttt{--opt4}) with one FP16 scale, and a single FP16 second-moment value for the whole block. With $g$ the block's
+gradient, gradient accumulation over $A$ micro-batches is done \emph{inside} the momentum, so no full-size gradient
+buffer is ever stored:
+\begin{align}
+m &\leftarrow \beta_1 m + \tfrac{1-\beta_1}{A}\,g \ \ \text{(first micro-batch)},\qquad
+m \leftarrow m + \tfrac{1-\beta_1}{A}\,g \ \ \text{(later ones)},\\
+v &\leftarrow \beta_2 v + \tfrac{1-\beta_2}{A}\,\overline{g^2}\ \ \text{(first)},\qquad
+v \leftarrow v + \tfrac{1-\beta_2}{A}\,\overline{g^2}\ \ \text{(later)},\\
+w &\leftarrow w(1-\eta\lambda) - \eta\,\frac{\hat m}{\sqrt{\hat v}+\epsilon}\ \ \text{(last micro-batch only)},
+\end{align}
+where $\overline{g^2}$ is the mean squared gradient over the block (after a per-block clip at RMS 1), hats denote the
+usual bias correction, $\beta_1=0.9$, $\beta_2=0.95$. Quantized values are written back with unbiased stochastic
+rounding, so small updates are not lost to rounding on average.
+\plain{it is Adam with two memory tricks: the ``average gradient'' is kept in 8 or 4 bits, and the ``typical gradient
+size'' is shared by 64 weights. Both together cost about a quarter to an eighth of what Adam normally needs.}
+The second-moment update over all micro-batches was one of the spike fixes in \S\ref{sec:spikes}; before it, $v$ saw
+only the last micro-batch.
+
+For large models the momentum lives in page-locked host RAM and streams through a small GPU buffer in chunks on two
+extra CUDA streams, so the copy in, the optimizer kernel and the copy out of different chunks overlap.
+
+\subsection{Cosmic Quantization (CQ)}
+Expert weights are stored on the GPU as 4-bit codes. Each expert tensor has one learned 16-value palette $P$; a weight
+is $w = P[c]\cdot s_b$, where $c$ is its code and $s_b$ the FP16 scale of its block of 64. That is
+$0.5 + 2/64 \approx 0.53$ bytes per weight, against 1.03 for INT8. The precise INT8 ``master'' weights live in host
+RAM; at the last micro-batch the optimizer updates the master and writes the new 4-bit code in the same kernel. The
+palette is fitted by 1-D Lloyd--Max on the histogram of the master values (exact, since INT8 has only 255 values) and
+refitted every 100 steps.
+\plain{the GPU only ever holds a 4-bit ``nearest colour'' for each weight; the full-detail copy sits in normal RAM and
+is only touched when the weights change. Because the model trains this way from the start, it learns to work with the
+4-bit weights rather than being squeezed into them afterwards.}
+
+A per-block palette, the format of our post-training export, would cost 1.00 bytes per weight and save nothing over
+INT8; sharing one palette per tensor is what halves the memory.
+
+\subsection{Sequence packing}
+Several short training examples are packed into one row of 1{,}024 tokens. Every piece of carried state (the input
+filter, Scoped Attention, WIPE, the recall table) is reset at each example's first token, so packing is exactly
+equivalent to running the examples separately; a start-up test checks this (max difference $1.4\times10^{-8}$ with
+resets, $5.2$ without). Loss is computed on answer tokens only.
+
+% =====================================================================
+\section{Diagnosing Training Spikes}\label{sec:spikes}
+% =====================================================================
+The first 60-minute stage of CSM2A-1.5B (12 layers, 14 experts, top-2) had two sudden loss spikes: at about 24.5
+minutes the validation loss jumped from \SoneOldPreA{} to \SoneOldPostA{} bits per character, and at about 49.6 minutes
+from \SoneOldPreB{} to \SoneOldPostB{}. Each took several minutes to recover. Rerunning the same command did not
+reproduce the same curve: MoE dispatch order depends on atomic operations, so runs are not bit-reproducible and a
+single A/B run per setting proves little. We therefore instrumented the engine instead of guessing.
+
+\subsection{Two optimizer bugs}
+\paragraph{Starved experts skipped their optimizer step.} The backward pass skipped any expert that received zero tokens
+in a micro-batch, including its optimizer call. On the first micro-batch that skips the momentum decay; on the last it
+skips the weight update. A rarely used expert therefore accumulated momentum without decay. \textbf{Fix:} on the first
+and last micro-batch, starved experts take an optimizer step with a zero gradient.
+
+\paragraph{The second moment saw only the last micro-batch.} With $A=4$ micro-batches per step, $v$ was updated from
+the last micro-batch's gradient alone, while $m$ summed all four. A block that received gradient early in a step but
+almost none at the end had its full momentum divided by a tiny $\sqrt{v}$, producing a very large update.
+\textbf{Fix:} accumulate $v$ over micro-batches exactly as $m$ is accumulated (equations in \S\ref{sec:system}).
+
+\subsection{Router collapse}
+After both fixes, a rerun still spiked, this time at the end of warm-up, and then stalled near 3.3 bits per character.
+We added a per-step diagnostic (\texttt{--step-stats}) that records, for every tensor group, the largest block update
+relative to the learning rate and the largest gradient; the peak absolute output and router logits; and the smallest
+and largest number of tokens any expert received in any layer.
+
+The update sizes were healthy everywhere (at most about $1.0\times$ the learning rate, as expected for an Adam-style
+rule). The router was not: within 10 steps of initialisation, some expert in some layer received \emph{zero} tokens per
+micro-batch, while one expert took about 7{,}600 of the 16{,}384 token--expert assignments in its layer (about 46\%).
+The largest router logit grew from about 2.5 to 7.0 in 30 steps. The run stayed on its plateau until the routing
+rebalanced on its own around step 77, and the loss dropped at the same steps (Figure~\ref{fig:routing}).
+
+\paragraph{Why the router moves so fast.} An Adam-style update moves every router weight by roughly the learning rate
+per step in a consistent direction. With $D=1{,}536$ input features and a peak learning rate of $2.27\times10^{-4}$, a
+router logit can shift by up to about $1{,}536\times 2.27\times10^{-4}\approx 0.35$ per step. Routing can reorganise in
+a handful of steps, which sends experts tokens they have never been trained on.
+
+\paragraph{Fix: expert-balance bias and a slower router.} Following DeepSeek-V3 \cite{deepseekai2024v3}, each layer keeps
+a per-expert bias $\beta_e$ that is added to the router logits only when choosing the top-2. After every micro-batch,
+with $n_e$ the number of tokens expert $e$ received and $\bar n$ their mean,
+\begin{equation}
+\beta_e \leftarrow \beta_e + \frac{\gamma}{A}\,\mathrm{clip}\!\left(\frac{\bar n - n_e}{\bar n}, -1, 1\right),
+\end{equation}
+followed by subtracting the mean bias, with $\gamma = 0.01$. Starved experts become more likely to be chosen and
+overloaded ones less, without any gradient interfering with the language-modelling loss. The bias is saved with the
+checkpoint so that inference routes exactly as training did. We also train the router weights at $0.1\times$ the
+learning rate.
+\plain{every expert gets a small ``handicap'' that only affects who gets picked. Underused experts get a boost,
+overused ones get held back, and this happens continuously, so no expert is left starving and none hogs the work.}
+
+\StageOneSpikeResult{}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{fig_routing.pdf}{\includegraphics[width=\linewidth]{fig_routing.pdf}}{\fbox{\parbox{0.9\linewidth}{\centering figure pending}}}
+\caption{Per-step diagnostics for CSM2A-1.5B, without (left) and with (right) the routing fix. Top: training loss
+(bits per token). Bottom: the largest number of tokens any one expert received in any layer per micro-batch, out of
+16{,}384 assignments (the balanced value is about 1{,}170). \FigRoutingNote{}}
+\label{fig:routing}
+\end{figure}
+
+% =====================================================================
+\section{Experiments}\label{sec:exp}
+% =====================================================================
+All runs use one RTX 4060 Ti (8\,GB). BPC is validation bits per character (lower is better); for answer-only runs it
+is measured on answer tokens. ``Real'' tokens per second counts only non-padding tokens. Unless stated, numbers come
+from a single run.
+
+\subsection{Small-scale comparison with an attention baseline}
+Our baseline, FlashRoPE-TF, is a standard Transformer in PyTorch: fused causal attention
+(\texttt{scaled\_dot\_product\_attention}), rotary position embeddings \cite{su2021roformer} and SwiGLU, trained in
+BF16 with AdamW. Table~\ref{tab:baseline} lists the two equal-time comparisons we ran. These used early engine versions
+(v0.3 and v0.5), before the recall-lookup and optimizer fixes described later.
+
+\begin{table}[h]
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lllrrrr}
+\toprule
+Setting & Model & Params & Speed & VRAM & Opt. state & Val BPC \\
+\midrule
+TinyStories, 3 min & FlashRoPE-TF & -- & 123K chars/s & -- & -- & 0.9353 \\
+ & Cosmic v0.3 & 10.76M & 168K chars/s & 3.96 GB & 41 MB & \textbf{0.8775} \\
+\midrule
+FineWeb-Edu, 15 min & FlashRoPE-TF & 53.43M & 41{,}855 tok/s & 4.95 GB & 407.6 MB & \textbf{1.5659} \\
+ & Cosmic v0.5 & 53.43M & 38{,}437 tok/s & \textbf{2.24 GB} & \textbf{54.1 MB} & 1.5698 \\
+\bottomrule
+\end{tabular}
+\caption{Equal wall-clock comparisons against a fused-attention Transformer. Cosmic wins on the 10M TinyStories run,
+ties on the 50M FineWeb-Edu run (within 0.004 BPC), and uses $2.2\times$ less VRAM and $7.5\times$ less optimizer
+memory there.}
+\label{tab:baseline}
+\end{table}
+
+\subsection{Recall}
+A needle-in-a-haystack probe places a key--value pair early in a 4{,}096-token sequence and queries it more than 3{,}500
+tokens later; there are 64 possible values, so chance is 1.56\%. Run through the real CUDA engine with a 1.39M-parameter
+model for 90 seconds and scored on 1{,}024 unseen queries, the original recall lookup scored \textbf{1.56\%}, exactly
+chance, and the corrected lookup scored \textbf{100\%}. The original lookup returned the state \emph{at} the earlier
+occurrence of the token, which by causality cannot contain what came after it; every checkpoint up to v0.7 used it.
+An earlier needle result (100\% for Cosmic vs 1.46\% for a 1.17M FlashRoPE-TF and 1.37\% for a recurrent model without
+the recall bus) came from a Python reference implementation that already used the correct lookup, which is how the bug
+was found.
+
+\subsection{Throughput engineering}
+Table~\ref{tab:throughput} lists the throughput steps measured on the 4.13B model (24 experts, 20 layers).
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{6.2cm}l>{\raggedright\arraybackslash}p{4.6cm}}
+\toprule
+Change & Default & Effect on the 4.13B model \\
+\midrule
+Forward matrix products on Tensor Cores (were on the strict FP32 path) & on & $\approx$990 $\to$ 1{,}388 tok/s ($+40\%$) \\
+Sequence packing with state resets & \texttt{--pack} & real tok/s $2.44\times$ (row fill 47\% $\to$ 87\%) \\
+Overlapped optimizer copies (two extra streams) & on & 1{,}416 $\to$ 1{,}568 real tok/s, bit-identical \\
+4-bit momentum & on for $\ge$2B & $+19\%$ real tok/s, pinned RAM 4.19 $\to$ 2.22 GB \\
+Expert counts without blocking host syncs & on & 266 $\to$ 7 blocking copies/step, no speed change \\
+Cosmic Quantization & on & VRAM 5.78 $\to$ 3.94 GB, $-11\%$ real tok/s \\
+\bottomrule
+\end{tabular}
+\caption{Throughput steps. A profile of one 4B step before these changes showed forward matrix products on the
+non-Tensor-Core path (31\% of the step) and optimizer PCIe traffic (29\%) as the two largest costs.}
+\label{tab:throughput}
+\end{table}
+
+\subsection{Cosmic Quantization}
+Table~\ref{tab:cq} compares CQ with INT8 expert weights at equal training time.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llrrr}
+\toprule
+Model & Setting & Val BPC & Speed & VRAM \\
+\midrule
+4.13B MoE, resumed, 10 min & INT8 experts & 0.2165 & 1{,}685 tok/s & 5.78 GB \\
+ & CQ (4-bit) & 0.2187 & $-11\%$ & \textbf{3.94 GB} \\
+\midrule
+50M MoE (8 experts), 5 min & INT8 experts & 0.1661 & -- & 2.46 GB \\
+ & CQ (4-bit) & \textbf{0.1640} & $-1\%$ & 2.40 GB \\
+\midrule
+50M dense, 5 min & INT8 & 0.1643 & -- & 2.57 GB \\
+ & CQ (4-bit) & 0.1646 & $-4.6\%$ & 2.48 GB \\
+\bottomrule
+\end{tabular}
+\caption{Cosmic Quantization vs INT8 expert weights at equal training time. Speed is real (non-padding) tokens per
+second; CQ rows give the change relative to the INT8 row above. Converting a trained 4B checkpoint to CQ without any further
+training changes its validation BPC by only $+0.001$.}
+\label{tab:cq}
+\end{table}
+
+With CQ and 4-bit momentum on by default, one shared shape ($D=1{,}536$, expert width 1{,}792, top-2) scales by layer
+and expert count. Measured training VRAM: 2.78\,GB for 1.97B parameters, 3.34\,GB for 3.05B, 3.94\,GB for 4.13B,
+4.41\,GB for 4.96B and \textbf{5.00\,GB for 6.14B}. The limit at the top is host RAM rather than VRAM: Windows lets CUDA
+page-lock only about half of physical memory, so at 6B the momentum takes the page-locked budget and the INT8 masters
+fall back to ordinary RAM.
+
+\subsection{CSM2A-1.5B}
+CSM2A-1.5B is the first model trained on the second-generation engine: 12 layers, $D=1{,}536$, 14 experts with top-2
+routing, 1.496B parameters of which 307M are active per token. It was trained from scratch on a 37.2M-token corpus of
+English (TinyStories-style stories and FineWeb-Edu passages, 38\%), Three.js graphics programs that were all executed
+and checked against their specification (43\%), basic code and chat (18\%) and identity data (1\%), using CQ, 4-bit
+momentum, packed answer-only training, 32{,}768 tokens per step and a warmup--stable--decay schedule.
+
+\StageOneTable{}
+
+\subsection{A negative result: loss is not prompt following}
+Our v0.7 4.13B model was trained in stages on synthetic Three.js data. Between its 200-minute and 225-minute
+checkpoints its validation loss fell substantially, but on a 10-prompt held-out benchmark (scored by executing the
+generated programs) the share of programs that ran fell from 4/10 to 0/10, and \emph{no} checkpoint met any prompt's
+specification. A diagnostic that swaps prompts between examples showed why: a wrong prompt raised the answer loss by
+only 9--15\%, so the model was predicting mostly from the answer template rather than from the request. A 25-minute
+stage on data rich in short prompt-to-checklist drills raised that sensitivity to 41\%. We report this because loss
+curves alone would have told the opposite story.
+
+% =====================================================================
+\section{Limitations}
+% =====================================================================
+\begin{itemize}
+\item \textbf{Scale of evidence.} Most comparisons are single runs of minutes to an hour on one GPU. Runs are not
+bit-reproducible, so differences of a few percent are within noise.
+\item \textbf{Baselines.} The Transformer comparisons are small (up to 53M parameters) and predate several engine fixes;
+we have not compared against state-space models or other recurrent architectures.
+\item \textbf{Prompt following.} Our largest models learned output formats well before they learned to condition on
+the prompt; this remains the main open problem.
+\item \textbf{Synthetic data.} Much of the training data is generated and verified programmatically, which makes
+evaluation honest for that domain but limits breadth.
+\item \textbf{Host RAM.} Keeping masters and optimizer state in host memory moves the bottleneck to PCIe bandwidth and
+to the operating system's page-locking limit.
+\end{itemize}
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+Cosmic shows that an attention-free, constant-cost-per-token architecture, paired with optimizer and weight formats
+designed for the memory hierarchy of a single consumer GPU, can train sparse models of several billion parameters on
+8\,GB of VRAM. Along the way we found that several of our own results depended on engine bugs, in the recall lookup,
+the optimizer and the router, and that per-step instrumentation found them faster than any amount of tuning. The open
+problem is no longer whether such models fit or train stably, but whether they learn to follow what they are asked.
+
+\paragraph{Code and weights.} Source: \url{https://github.com/TerminalDev-1/Cosmic} (Apache-2.0). Checkpoints:
+\url{https://huggingface.co/VoidOSS}.
+
+% =====================================================================
+\begin{thebibliography}{99}\small
+\bibitem{vaswani2017attention} A.~Vaswani et al. Attention is all you need. \emph{NeurIPS}, 2017.
+\bibitem{katharopoulos2020transformers} A.~Katharopoulos, A.~Vyas, N.~Pappas, F.~Fleuret. Transformers are RNNs: fast
+autoregressive transformers with linear attention. \emph{ICML}, 2020.
+\bibitem{peng2023rwkv} B.~Peng et al. RWKV: reinventing RNNs for the transformer era. \emph{Findings of EMNLP}, 2023.
+\bibitem{sun2023retentive} Y.~Sun et al. Retentive network: a successor to transformer for large language models.
+arXiv:2307.08621, 2023.
+\bibitem{gu2022s4} A.~Gu, K.~Goel, C.~R\'e. Efficiently modeling long sequences with structured state spaces.
+\emph{ICLR}, 2022.
+\bibitem{gu2023mamba} A.~Gu, T.~Dao. Mamba: linear-time sequence modeling with selective state spaces.
+arXiv:2312.00752, 2023.
+\bibitem{arora2024zoology} S.~Arora et al. Zoology: measuring and improving recall in efficient language models.
+\emph{ICLR}, 2024.
+\bibitem{olsson2022induction} C.~Olsson et al. In-context learning and induction heads. \emph{Transformer Circuits
+Thread}, 2022.
+\bibitem{shazeer2017outrageously} N.~Shazeer et al. Outrageously large neural networks: the sparsely-gated
+mixture-of-experts layer. \emph{ICLR}, 2017.
+\bibitem{lepikhin2021gshard} D.~Lepikhin et al. GShard: scaling giant models with conditional computation and automatic
+sharding. \emph{ICLR}, 2021.
+\bibitem{fedus2022switch} W.~Fedus, B.~Zoph, N.~Shazeer. Switch transformers: scaling to trillion parameter models with
+simple and efficient sparsity. \emph{JMLR}, 2022.
+\bibitem{zoph2022stmoe} B.~Zoph et al. ST-MoE: designing stable and transferable sparse expert models.
+arXiv:2202.08906, 2022.
+\bibitem{deepseekai2024v3} DeepSeek-AI. DeepSeek-V3 technical report. arXiv:2412.19437, 2024.
+\bibitem{dettmers2022optimizers} T.~Dettmers, M.~Lewis, S.~Shleifer, L.~Zettlemoyer. 8-bit optimizers via block-wise
+quantization. \emph{ICLR}, 2022.
+\bibitem{ren2021zerooffload} J.~Ren et al. ZeRO-Offload: democratizing billion-scale model training. \emph{USENIX ATC},
+2021.
+\bibitem{dettmers2023qlora} T.~Dettmers, A.~Pagnoni, A.~Holtzman, L.~Zettlemoyer. QLoRA: efficient finetuning of
+quantized LLMs. \emph{NeurIPS}, 2023.
+\bibitem{zhang2019rmsnorm} B.~Zhang, R.~Sennrich. Root mean square layer normalization. \emph{NeurIPS}, 2019.
+\bibitem{shazeer2020glu} N.~Shazeer. GLU variants improve transformer. arXiv:2002.05202, 2020.
+\bibitem{su2021roformer} J.~Su et al. RoFormer: enhanced transformer with rotary position embedding.
+arXiv:2104.09864, 2021.
+\end{thebibliography}
+
+\appendix
+\section{Engine history}\label{app:history}
+\begin{itemize}
+\item \textbf{v0.1--v0.2} (CPU): first streaming core, Scoped Attention, recall bus and WIPE; 0.38M parameters on 16 CPU
+cores.
+\item \textbf{v0.3--v0.5}: CUDA backend, BF16 weights with stochastic rounding, INT8 block momentum, a 1.02B dense model in
+4.86\,GB of VRAM, BPE tokenizer and checkpoints.
+\item \textbf{v0.6}: sparse MoE, Cosmic Optimizer v4 with zero-memory accumulation, 6{,}144-token vocabulary, Cosmic
+Compression export. A 980M-parameter (320M active) model trained for 190 minutes reached 0.6979 BPC.
+\item \textbf{v0.7}: fixed Scoped Attention gate, inverse-linear recall freshness, INT8 experts with host-RAM optimizer,
+4.13B parameters in 5.78\,GB of VRAM; answer-only aligned training.
+\item \textbf{Second-generation engine}: corrected recall lookup, optimizer fixes, throughput steps, Cosmic Quantization,
+the 2B--6B ladder, and the routing fixes of \S\ref{sec:spikes}. CSM2A-1.5B is its first model.
+\end{itemize}
+
+\end{document}

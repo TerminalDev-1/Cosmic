@@ -1,0 +1,59 @@
+% Numbers for CSM2A-1.5B Stage 1, taken from the run logs (bench/csm2a_v1/).
+% Original Stage 1 (before the fixes), train_csm2a_1p5b_stage1.log
+\newcommand{\SoneOldPreA}{0.6729}
+\newcommand{\SoneOldPostA}{2.7667}
+\newcommand{\SoneOldPreB}{0.5708}
+\newcommand{\SoneOldPostB}{1.4878}
+% Prompt-shuffle diagnostic on the 74 fixed drills (correct -> deranged prompts), equivalent val BPC
+\newcommand{\ShufOldC}{0.1244}
+\newcommand{\ShufOldS}{0.1918}
+\newcommand{\ShufOldPct}{54}
+\newcommand{\ShufFixC}{0.0901}
+\newcommand{\ShufFixS}{0.2204}
+\newcommand{\ShufFixPct}{145}
+% Rerun with all fixes (train_csm2a_s1fix.log), CSM2A-1.5B-2026-12-05-1821
+\newcommand{\StageOneAbstract}{With the fixes, the same 60-minute run trains with no spikes and ends at 0.4392 validation
+bits per character instead of 0.4891.}
+\newcommand{\StageOneSpikeResult}{\paragraph{Result.} We reran the original 60-minute Stage 1 command with all three
+fixes and per-step statistics on. The run had no loss spikes. Routing still starts collapsed, because it is set by the
+random initialisation, but the bias rebalances it within about 35 steps (Figure~\ref{fig:routing}): from step 50 on, no
+expert in any layer was ever starved of tokens in a micro-batch (versus 74\% of steps 50--84 in the diagnostic run without the routing fix), and the busiest
+expert took a median of 2{,}095 of the 16{,}384 assignments (versus 4{,}229 in those steps). At the two points where the original run
+spiked, the rerun's validation loss was 0.636 (versus 2.767) and about 0.535 (versus 1.488), and it finished at
+\textbf{0.4392} versus 0.4891 (Table~\ref{tab:stage1}, Figure~\ref{fig:stage1}). The fixes cost no speed (6{,}950 versus
+6{,}986 real tokens per second) and no memory (3.83\,GB in both).}
+\newcommand{\FigRoutingNote}{Both runs start with the same collapsed routing from initialisation; with the fix the
+busiest expert falls back towards the balanced value within about 35 steps and no expert is starved afterwards.}
+\newcommand{\StageOneTable}{%
+\begin{table}[t]
+\centering
+\caption{CSM2A-1.5B Stage 1 (60 minutes, same data and schedule), before and after the spike fixes. Validation BPC on
+256 fixed held-out examples; the benchmark is 10 held-out Three.js prompts at temperature 0.25, scored by running the
+generated code; the shuffle test is the answer loss on 74 checklist drills with the correct prompt and with prompts
+swapped between examples.}
+\label{tab:stage1}
+\small
+\begin{tabular}{lcc}
+\toprule
+ & original & with fixes \\
+\midrule
+loss spikes & 2 & 0 \\
+val BPC at 25 / 50 min & 2.579 / 1.066 & 0.646 / 0.530 \\
+final val BPC & 0.4891 & \textbf{0.4392} \\
+after 4-bit export & 0.4917 & \textbf{0.4406} \\
+real tokens/s, VRAM & 6{,}986, 3.83\,GB & 6{,}950, 3.83\,GB \\
+benchmark: code / runs / meets prompt & 8 / 2 / 0 & 7 / 3 / 0 \\
+shuffle test: correct $\to$ wrong prompt & \ShufOldC{} $\to$ \ShufOldS{} (+\ShufOldPct\%) & \ShufFixC{} $\to$ \ShufFixS{} (+\ShufFixPct\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}[t]
+\centering
+\IfFileExists{fig_stage1.pdf}{\includegraphics[width=\linewidth]{fig_stage1.pdf}}{\fbox{\parbox{0.9\linewidth}{\centering figure pending}}}
+\caption{Validation BPC during Stage 1, original run and the rerun with the spike fixes (same data, schedule and
+command).}
+\label{fig:stage1}
+\end{figure}
+Lower loss did not mean better prompt following: neither model met the specification of any benchmark prompt, and in
+live samples both answered several unrelated requests with Three.js code from their most common templates. This is the
+same failure we saw at 4B (next subsection).}
