@@ -24,22 +24,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 THREE_VER = "0.170.0"
 
 STAGE = """import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import * as M from './__model__';
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0f172a);
-const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
+scene.background = new THREE.Color(0xdde4ec);
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 2000);
 camera.position.set(0, 5, 11);
 camera.lookAt(0, 1, 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.9));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.1));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(5, 10, 6);
 sun.castShadow = true;
 scene.add(sun);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshStandardMaterial({ color: 0xc5ced9 }));
 floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
@@ -48,17 +49,49 @@ const ret = fn(scene, camera, renderer) || {};
 // Frame whatever the function built (a fixed far-away camera makes small objects look like specks).
 const box = new THREE.Box3();
 scene.traverse((o) => { if ((o.isMesh || o.isPoints || o.isLine) && o !== floor) box.expandByObject(o); });
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.495; // never orbit under the floor
 if (!box.isEmpty()) {
   const c = box.getCenter(new THREE.Vector3());
   const r = Math.max(...box.getSize(new THREE.Vector3()).toArray(), 1.5);
   camera.position.set(c.x + r * 1.1, c.y + r * 0.75, c.z + r * 2.1);
-  camera.lookAt(c);
-}
+  controls.target.copy(c);
+  scene.fog = new THREE.Fog(0xdde4ec, r * 6, r * 22); // floor fades into the backdrop, no hard edge
+} else scene.fog = new THREE.Fog(0xdde4ec, 25, 90);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
 renderer.setAnimationLoop((ms) => {
   if (ret.update) ret.update(ms / 1000);
+  controls.update();
   renderer.render(scene, camera);
 });
 """
+
+
+# Loaded before a full-module answer: every renderer.render() calls scene.onBeforeRender(renderer, scene, camera)
+# (a no-op on Object3D.prototype), so hooking it on Scene.prototype attaches OrbitControls to the model's own camera
+# on the first frame, aimed at the middle of what it built. (WebGLRenderer.render itself is defined per instance in
+# the constructor, so it cannot be wrapped on the prototype.) The model's code itself is not touched.
+ORBIT_HOOK = """<script type=module>
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+let controls = null;
+THREE.Scene.prototype.onBeforeRender = function (renderer, scene, camera) {
+  if (!controls && camera && camera.isPerspectiveCamera) {
+    controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI * 0.495; // never orbit under the floor
+    const box = new THREE.Box3();
+    scene.traverse((o) => { if ((o.isMesh || o.isPoints) && !(o.geometry && o.geometry.type === 'PlaneGeometry')) box.expandByObject(o); });
+    if (!box.isEmpty()) controls.target.copy(box.getCenter(new THREE.Vector3()));
+  }
+  if (controls) controls.update();
+};
+</script>"""
 
 
 def extract_code(answer):
@@ -75,7 +108,8 @@ def frame_doc(code, kind):
            "window.addEventListener('unhandledrejection',e=>{document.body.insertAdjacentHTML('beforeend',"
            "'<pre class=e>'+String(e.reason).replace(/</g,'&lt;')+'</pre>')});</script>")
     if kind == "module":
-        body = "<script type=module>\n" + code.replace("</script", "<\\/script") + "\n</script>"
+        orbit = "" if "OrbitControls" in code else ORBIT_HOOK
+        body = orbit + "<script type=module>\n" + code.replace("</script", "<\\/script") + "\n</script>"
     else:
         # The model's module is loaded from a Blob URL so it runs exactly as written. Its source travels
         # as a JSON string literal ("</" escaped so it can never close the surrounding <script> tag).
@@ -88,7 +122,7 @@ def frame_doc(code, kind):
         lit = json.dumps(model_src).replace("</", "<\\/")
         body = f"<script type=module>\nconst MODEL_SRC = {lit};\n{stage}\n</script>"
     return ("<!DOCTYPE html><html><head><meta charset=utf-8><style>html,body{margin:0;height:100%;overflow:hidden;"
-            "background:#0f172a}pre.e{position:absolute;left:6px;bottom:6px;right:6px;margin:0;color:#fecaca;"
+            "background:#dde4ec}pre.e{position:absolute;left:6px;bottom:6px;right:6px;margin:0;color:#fecaca;"
             "background:#450a0acc;font:11px/1.4 monospace;padding:6px;white-space:pre-wrap}</style>"
             f"<script type=importmap>{json.dumps(imp)}</script>{err}</head><body>{body}</body></html>")
 
@@ -179,75 +213,94 @@ def main():
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(a.title)}</title>
 <style>
-:root {{ color-scheme: dark; }}
 * {{ box-sizing: border-box; }}
-html, body {{ margin: 0; min-height: 100%; background: #0a0f1a; color: #e5e7eb; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }}
-body {{ display: flex; flex-direction: column; height: 100vh; overflow-x: hidden; }}
-header {{ display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 14px 20px; }}
-h1 {{ margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; overflow-wrap: anywhere; min-width: 0; }}
-.seg {{ display: inline-flex; background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 3px; }}
-.seg button {{ border: 0; background: none; color: #9ca3af; font: inherit; padding: 5px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }}
-.seg button.on {{ background: #1f2937; color: #f9fafb; }}
-nav {{ display: flex; gap: 6px; flex-wrap: wrap; padding: 0 20px 12px; }}
-nav button {{ border: 1px solid #1f2937; background: #0f1623; color: #cbd5e1; font: inherit; font-size: 13px; padding: 6px 11px; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }}
-nav button:hover {{ border-color: #374151; }}
-nav button.on {{ background: #e5e7eb; color: #0a0f1a; border-color: #e5e7eb; }}
-.dot {{ width: 7px; height: 7px; border-radius: 50%; flex: none; }}
-.dot.pass {{ background: #34d399; }} .dot.runs {{ background: #fbbf24; }} .dot.fail {{ background: #f87171; }}
-main {{ flex: 1 0 320px; padding: 0 20px; }}
-iframe, .empty {{ width: 100%; height: 100%; border: 0; border-radius: 10px; background: #0f172a; display: block; }}
-.empty {{ display: grid; place-items: center; color: #6b7280; }}
-.broken {{ height: 100%; display: flex; flex-direction: column; border-radius: 10px; background: #0f172a; border: 1px solid #3f1d1d; overflow: hidden; }}
-.broken .why {{ padding: 10px 14px; color: #fca5a5; background: #1f1215; font-size: 13px; }}
-.broken pre {{ flex: 1; margin: 0; padding: 12px 14px; overflow: auto; color: #cbd5e1; font: 12px/1.5 ui-monospace, Consolas, monospace; }}
-footer {{ padding: 10px 20px 14px; color: #9ca3af; font-size: 13px; display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }}
-footer .v {{ flex: none; font-weight: 600; }}
-footer .v.pass {{ color: #34d399; }} footer .v.runs {{ color: #fbbf24; }} footer .v.fail {{ color: #f87171; }}
-footer .err {{ color: #6b7280; }}
+html, body {{ margin: 0; height: 100%; overflow: hidden; background: #dde4ec; color: #0f172a;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }}
+#view {{ position: fixed; inset: 0; }}
+#view iframe {{ width: 100%; height: 100%; border: 0; display: block; }}
+.glass {{ background: rgba(255, 255, 255, .84); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(15, 23, 42, .08); box-shadow: 0 8px 30px rgba(15, 23, 42, .12); border-radius: 14px; }}
+.top {{ position: fixed; top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between;
+  align-items: flex-start; gap: 10px; flex-wrap: wrap; pointer-events: none; }}
+.top > * {{ pointer-events: auto; }}
+h1 {{ margin: 0; padding: 9px 14px; font-size: 14px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }}
+.seg {{ display: inline-flex; padding: 4px; gap: 2px; }}
+.seg button {{ border: 0; background: none; color: #475569; font: inherit; font-size: 13px; padding: 6px 11px;
+  border-radius: 10px; cursor: pointer; white-space: nowrap; }}
+.seg button.on {{ background: #0f172a; color: #fff; }}
+.seg small {{ opacity: .7; margin-left: 5px; }}
+.bar {{ position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(720px, calc(100% - 28px));
+  padding: 12px 14px; }}
+.row {{ display: flex; align-items: center; gap: 10px; }}
+.nav {{ border: 0; background: #eef2f7; color: #0f172a; width: 30px; height: 30px; border-radius: 50%;
+  font-size: 17px; line-height: 1; cursor: pointer; flex: none; }}
+.nav:hover {{ background: #e2e8f0; }}
+.dots {{ display: flex; gap: 7px; flex: 1; justify-content: center; flex-wrap: wrap; }}
+.dots button {{ width: 13px; height: 13px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+  outline: 2px solid transparent; outline-offset: 2px; }}
+.dots button.on {{ outline-color: #0f172a; }}
+.pass {{ background: #10b981; }} .runs {{ background: #f59e0b; }} .fail {{ background: #ef4444; }}
+.prompt {{ margin-top: 10px; display: flex; gap: 9px; align-items: baseline; }}
+.pill {{ flex: none; color: #fff; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; }}
+#prompt {{ font-size: 13px; color: #1e293b; }}
+.hint {{ margin-top: 6px; font-size: 12px; color: #64748b; }}
+.card {{ position: fixed; inset: 70px 14px 150px; display: flex; flex-direction: column; overflow: hidden;
+  background: #fff; }}
+.card .why {{ padding: 10px 14px; color: #991b1b; background: #fef2f2; font-size: 13px; }}
+.card pre {{ flex: 1; margin: 0; padding: 12px 14px; overflow: auto; color: #334155; font: 12px/1.5 ui-monospace, Consolas, monospace; }}
+.card .msg {{ margin: auto; color: #64748b; }}
 </style></head><body>
-<header><h1>{html.escape(a.title)}</h1><div class="seg" id="runs"></div></header>
-<nav id="scenes"></nav>
-<main id="view"></main>
-<footer><span class="v" id="verdict"></span><span><span id="prompt"></span> <span class="err" id="err"></span></span></footer>
+<div id="view"></div>
+<div class="top"><h1 class="glass">{html.escape(a.title)}</h1><div class="seg glass" id="runs"></div></div>
+<div class="bar glass">
+  <div class="row"><button class="nav" id="prev" aria-label="Previous scene">&#8249;</button><div class="dots" id="dots"></div>
+  <button class="nav" id="next" aria-label="Next scene">&#8250;</button></div>
+  <div class="prompt"><span class="pill" id="verdict"></span><span id="prompt"></span></div>
+  <div class="hint" id="hint"></div>
+</div>
 <script>
 const D = {data};
-let run = 0, scene = 0;
-const VERDICT = {{ pass: 'Meets every requirement', runs: 'Runs, misses part of the prompt', fail: 'Does not run' }};
+const N = D.labels.length;
+let run = D.runs.length - 1, scene = 0; // open on the newest checkpoint
+const VERDICT = {{ pass: 'Meets the prompt', runs: 'Runs, misses part of the prompt', fail: 'Does not run' }};
 const $ = (id) => document.getElementById(id);
 function render() {{
   $('runs').innerHTML = D.runs.map((r, i) =>
-    `<button class="${{i === run ? 'on' : ''}}" data-r="${{i}}">${{r.label}} · ${{r.summary.passed}}/${{r.summary.prompts}}</button>`).join('');
-  $('scenes').innerHTML = D.labels.map((l, i) =>
-    `<button class="${{i === scene ? 'on' : ''}}" data-s="${{i}}"><span class="dot ${{D.runs[run].scenes[i].verdict}}"></span>${{l}}</button>`).join('');
+    `<button class="${{i === run ? 'on' : ''}}" data-r="${{i}}">${{r.label}}<small>${{r.summary.runs}}/${{r.summary.prompts}} run</small></button>`).join('');
+  $('dots').innerHTML = D.runs[run].scenes.map((s, i) =>
+    `<button class="${{s.verdict}} ${{i === scene ? 'on' : ''}}" data-s="${{i}}" title="${{D.labels[i]}}" aria-label="${{D.labels[i]}}"></button>`).join('');
   const s = D.runs[run].scenes[scene];
+  document.querySelectorAll('.card').forEach((c) => c.remove());
   $('view').innerHTML = '';
   if (s.doc) {{ const f = document.createElement('iframe'); f.srcdoc = s.doc; $('view').appendChild(f); }}
-  else if (s.code) {{
-    const box = document.createElement('div'); box.className = 'broken';
-    const why = document.createElement('div'); why.className = 'why';
-    why.textContent = "The model's code doesn't run, so there is no scene to show: " + s.errors.join('; ');
-    const pre = document.createElement('pre'); pre.textContent = s.code;
-    box.append(why, pre); $('view').appendChild(box);
+  else {{
+    const box = document.createElement('div'); box.className = 'card glass';
+    if (s.code) {{
+      const why = document.createElement('div'); why.className = 'why';
+      why.textContent = "This answer's code doesn't run, so there is no scene: " + s.errors.join('; ');
+      const pre = document.createElement('pre'); pre.textContent = s.code;
+      box.append(why, pre);
+    }} else box.innerHTML = '<div class="msg">The model answered without a code block</div>';
+    document.body.appendChild(box);
   }}
-  else $('view').innerHTML = '<div class="empty">The model answered without a code block</div>';
-  $('verdict').className = 'v ' + s.verdict;
+  $('verdict').className = 'pill ' + s.verdict;
   $('verdict').textContent = VERDICT[s.verdict];
   $('prompt').textContent = D.prompts[scene];
-  $('err').textContent = s.errors.length && !s.code ? '(' + s.errors.join('; ') + ')' : '';
+  $('hint').textContent = `Scene ${{scene + 1}} of ${{N}}` + (s.doc ? ' · drag to orbit, scroll to zoom' : '') + ' · ← → to switch';
 }}
+function step(d) {{ scene = (scene + d + N) % N; render(); }}
 document.addEventListener('click', (e) => {{
   const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'prev') return step(-1);
+  if (b.id === 'next') return step(1);
   if (b.dataset.r !== undefined) {{ run = +b.dataset.r; firstWorking(); }}
   if (b.dataset.s !== undefined) scene = +b.dataset.s;
   render();
 }});
 document.addEventListener('keydown', (e) => {{
-  if (e.key === 'ArrowRight') scene = (scene + 1) % D.labels.length;
-  else if (e.key === 'ArrowLeft') scene = (scene + D.labels.length - 1) % D.labels.length;
-  else return;
-  render();
+  if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1);
 }});
-// Open on the first scene whose code runs, so the page never starts on a blank viewport.
+// Open on the first scene whose code runs, so the page never starts without a scene.
 function firstWorking() {{ const i = D.runs[run].scenes.findIndex((s) => s.verdict !== 'fail'); if (i >= 0) scene = i; }}
 firstWorking();
 render();
