@@ -128,4 +128,4 @@ cargo run --release --features gpu -- --preset 50m --bpe
 
 ---
 
-<sub>p.s. it started keeping notes. [`CSM-V?`](https://huggingface.co/VoidOSS/CSM-V)</sub>
+<sub>p.s. it stopped keeping notes. now it travels light. [`CSM-V?`](https://huggingface.co/VoidOSS/CSM-V)</sub>
