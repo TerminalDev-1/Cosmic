@@ -1,0 +1,311 @@
+[SQ] Space Quantization: experts trained as 4-bit learned-palette codes on the GPU, INT8 masters in pinned RAM
+[OPT4] Cosmic Optimizer v4 momentum stored at 4 bits (sign + (k/7)^2 levels, stochastic rounding)
+BPE Corpus: ..\data\cosmic_omni_v5_train.txt | train=37.51M toks (1.99 chars/tok) | val=1.32M toks | vocab=6144 | prep=0.44s
+=============================================================================
+COSMIC v0.7 [4B | Sparse MoE 24E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.99 chars/tok) | SQ 4-bit palette experts (0.53 B/p GPU) + INT8 masters in pinned RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=1.7e-4->5.8e-6)
+  Shape: L=20 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [SQ] Space Quantization: experts on the GPU as 4-bit palette codes (1890.0 MB codes + 118.1 MB scales, 960 palettes) | INT8 masters in pinned RAM (3780.0 MB)
+Total Params: 4132721664 (4132.72M) | Active/Tok: 499.41M | Cosmic Opt v4: 2216.96 MB (0.56 B/p) | VRAM: 3788.5 MB (3.70 GB)
+  [RESUMED] Loaded checkpoint cosmic_v07_4b_sq_test_2026-12-05-1326.ccosmic @ step=1773
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [4B | Sparse MoE 24E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Requirements: 1 x torus -> TorusGeometry(0.5, 0.12, 16, 64) standing upright, half-height 0.68; color lime -> 0x84cc16; material metallic -> MeshStandardMaterial metalness 1.
+Layout: single mesh at the origin. Animation: spin on y at 2.1 rad/s.
+Floor: resting on the floor: y = half-height 0.68.
+Return { ring, update(t) } from buildTorus(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function setupLamp(scene) {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.5, 0.12, 16, 64),
+    new THREE.MeshStandardMaterial({ color: 0x84cc16, roughness: 0.2, metalness: 1 })
+  );
+  ring.position.y = 1;
+  ring.castShadow = true;
+  scene.add(ring);
+  return { ring };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+Requirements:  1 x cylinder -> CylinderGeometry(0.3, 0.3, 1, 32), half-height 0.5; color: animated hue; material glossy -> MeshPhongMaterial.
+Layout: row of 8 along x, spacing 2.2. Animation: h: y = 1 + |sin(t * 3.1)| * 1.4.
+Floor: y = 1 + |sin| * 1.3: the half-height 1 keeps the bottom exactly on y = 0 at each landing.
+Return { capsule, update(t) } from setupCylinder(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createOrbitingLights(scene) {
+  const geometry = new THREE.OctahedronGeometry(1);
+  const material = new THREE.MeshPhysicalMaterial({ color: 0x8b5cf6, roughness: 0.05, transmission: 1, thickness: 0.6 });
+  const crystals = [];
+  for (let i = 0; i < 12; i++) {
+    const crystal = new THREE.Mesh(geometry, material);
+    const angle = (i / 12) * Math.PI * 2;
+    crystal.position.set(Math.cos(angle) * 1.8, 0.8, Math.sin(angle) * 3.1);
+    scene.add(crystal);
+    crystals.push(crystal);
+  }
+
+  return {
+    crystals,
+    update(t) {
+      crystals.forEach((crystal, i) => {
+        crystal.position.y = 1.8 + Math.sin(t * 1.8 + i * 0.6) * 0.57;
+      });
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+Requirements: 1 x capsule -> CapsuleGeometry(0.5, 0.8, 8, 16), half-height 0.8/2+0.5 = 0.9; color navy -> 0x1e3a8a; material glossy -> MeshPhongMaterial.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.9.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+Requirements: 8 x sphere -> SphereGeometry(0.9, 32, 16), radius 0.9; color lime -> 0x84cc16; material glossy -> MeshPhongMaterial.
+Layout: circle of 12, radius 3.8. Animation: spin on y at 1.8 rad/s.
+Floor: resting on the floor: y = half-height 1.
+Return { balls, update(t) } from setupOctahedrons(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function setupOctahedrons(scene) {
+  const geometry = new THREE.OctahedronGeometry(0.6);
+  const material = new THREE.MeshPhongMaterial({ color: 0x84cc16, shininess: 100 });
+  const crystals = [];
+  for (let i = 0; i < 8; i++) {
+    const crystal = new THREE.Mesh(geometry, material);
+    const angle = (i / 10) * Math.PI * 2;
+    crystal.position.set(Math.cos(angle) * 2.3, 0.6, Math.sin(angle) * 3.8);
+    crystal.castShadow = true;
+    group.add(crystal);
+    crystals.push(crystal);
+  }
+
+  return {
+    crystals,
+    update(t) {
+      crystals.forEach((crystal, i) => {
+        crystal.material.color.setHSL((t * 0.18 + i / 12) % 1, 0.75, 0.55);
+      });
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+Requirements: 1 x tet -> CylinderGeometry(0.5, 0.5, 1, 32), half-height 0.5; color lime -> 0x84cc16; material car paint -> MeshPhysicalMaterial clearcoat.
+Layout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.21.
+Floor: max scale 1 + 0.21 -> y = 0.5 * 1.21 + 0.02 = 0.66 so the largest size still clears the floor.
+Return { ring, update(t) } from setupBlackTorus(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function setupBlackTorus(scene) {
+  const ring = new THREE.Mesh(
+    new THREE.TorusKnotGeometry(0.5, 0.2, 128, 16),
+    new THREE.MeshPhysicalMaterial({ color: 0x84cc16, roughness: 0.05, transmission: 1, thickness: 0.6 })
+  );
+  knot.position.y = 1.2;
+  scene.add(knot);
+
+  return {
+    knot,
+    update(t) {
+      knot.scale.setScalar(1 + Math.sin(t * 1.2) * 0.23);
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+Requirements: 1 x capsule -> CapsuleGeometry(0.4, 1.2, 8, 16), half-height 1.2/2+0.4 = 1; color olive -> 0x65a30d; material car paint -> MeshPhysicalMaterial clearcoat.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 1.
+Return { capsule } from createCapsule(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addCapsule(scene) {
+  const capsule = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.3, 0.8, 8, 16),
+    new THREE.MeshPhysicalMaterial({ color: 0x65a30d, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })
+  );
+  capsule.position.y = 0.8;
+  capsule.castShadow = true;
+  scene.add(capsule);
+  return { capsule };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 6>>>
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+Requirements:     <> 6 > Kate > Jude and the > Kate.
+Layout: row of 7 along x, spacing 1.8. Animation: bob: y = 1.1 + sin(t * 1.1) * 0.41.
+For = 1.31.
+Return { tet } from buildCube(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createDust(scene) {
+  const group = new THREE.Group();
+  const w = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.2, metalness: 0.2 })
+  );
+  cube.position.y = 0.9;
+  cube.castShadow = true;
+  scene.add(cube);
+
+  return {
+    cube,
+    update(t) {
+      cube.rotation.x = t * 1.2;
+      cube.rotation.y = t * 0.98;
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 7>>>
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+Requirements: 1 x box -> BoxGeometry(1, 1, 1), half-height 0.5; color rose -> 0xf43f5e; material glossy -> MeshPhongMaterial.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.5.
+Return { box } from createBox(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createBox(scene) {
+  const box = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.2, metalness: 0.2 })
+  );
+  box.position.y = 0.5;
+  scene.add(box);
+
+  return {
+    box,
+    update(t) {
+      box.position.y = 1.1 + Math.sin(t * 1.1) * 0.23;
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 8>>>
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+Requirements: 1 x peach box -> BoxGeometry(2, 1.4, 2), half-height 0.7; color navy -> 0x1e3a8a; material car paint -> MeshPhysicalMaterial clearcoat.
+Layout: single mesh at the origin. Animation: tumble: x at 0.7, y at 0.49 rad/s.
+Floor: tumbling on x/y can point any corner down, so y = bounding radius 0.53 + 0.1 = 0.6.
+Return { pillar, update(t) } from spawnBlackPyramide).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function spawnBlackPyramide) {
+  const pillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.9, 0.4, 0.9, 16),
+    new THREE.MeshPhysicalMaterial({ color: 0x1e3a8a, roughness: 0.05, transmission: 1, thickness: 0.6 })
+  );
+  pillar.position.y = 0.6;
+  scene.add(pyramid);
+
+  return {
+    pillar.castShadow = true;
+  scene.add(pyramid = new THREE.Mesh(
+    new THREE.ConeGeometry(0.8, 1.2, 4),
+    new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.15, metalness: 0.2 })
+  );
+  pillar.castShadow = true;
+  scene.add(pyramid);
+
+  return {
+    pillar.scale.setScalar);
+  }
+
+  return {
+    pillars,
+    update(t) {
+      pillar.rotation.x = t * 1.2;
+      pillar.rotation.y = t * 0.98;
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 9>>>
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+Requirements: 1 x cone -> ConeGeometry(0.6, 1.4, 32), half-height 0.7; color gold -> 0xf59e0b; material glossy -> MeshPhongMaterial.
+Layout: single mesh at the origin. Animation: spin on y at 0.9 rad/s.
+Floor: resting on the floor: y = half-height 0.7.
+Return { cone, update(t) } from setupCone(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createOrbitingLights(scene) {
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.6, 1.4, 32),
+    new THREE.MeshPhongMaterial({ color: 0xf59e0b, shininess: 100 })
+  );
+  cone.position.y = 0.5;
+  scene.add(cone);
+
+  return {
+    cone,
+    update(t) {
+      cone.position.y = 0.5 + Math.abs(Math.sin(t * 3.1)) * 0.9;
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>

@@ -1,0 +1,176 @@
+{
+ "summary": {
+  "name": "fast_sqtest",
+  "prompts": 10,
+  "answered": 10,
+  "has_code": 9,
+  "runs": 5,
+  "passed": 0,
+  "by_gen": {
+   "gen_object_function": {
+    "n": 3,
+    "runs": 2,
+    "passed": 0
+   },
+   "gen_module": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_compound": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   },
+   "gen_picking": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_particles": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   },
+   "gen_instanced": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_keyboard": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   }
+  }
+ },
+ "rows": [
+  {
+   "id": 0,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x torus -> TorusGeometry(0.5, 0.12, 16, 64) standing upright, half-height 0.68; color lime -> 0x84cc16; material metallic -> MeshStandardMaterial metalness 1.\nLayout: single mesh at the origin. Animation: spin on y at 2.1 rad/s.\nFloor: resting on the floor: y = half-height 0.68.\nReturn { ring, update(t) } from buildTorus(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function setupLamp(scene) {\n  const ring = new THREE.Mesh(\n    new THREE.TorusGeometry(0.5, 0.12, 16, 64),\n    new THREE.MeshStandardMaterial({ color: 0x84cc16, roughness: 0.2, metalness: 1 })\n  );\n  ring.position.y = 1;\n  ring.castShadow = true;\n  scene.add(ring);\n  return { ring };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected >= 8 TorusGeometry color 0x6366f1 MeshStandardMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 1,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements:  1 x cylinder -> CylinderGeometry(0.3, 0.3, 1, 32), half-height 0.5; color: animated hue; material glossy -> MeshPhongMaterial.\nLayout: row of 8 along x, spacing 2.2. Animation: h: y = 1 + |sin(t * 3.1)| * 1.4.\nFloor: y = 1 + |sin| * 1.3: the half-height 1 keeps the bottom exactly on y = 0 at each landing.\nReturn { capsule, update(t) } from setupCylinder(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createOrbitingLights(scene) {\n  const geometry = new THREE.OctahedronGeometry(1);\n  const material = new THREE.MeshPhysicalMaterial({ color: 0x8b5cf6, roughness: 0.05, transmission: 1, thickness: 0.6 });\n  const crystals = [];\n  for (let i = 0; i < 12; i++) {\n    const crystal = new THREE.Mesh(geometry, material);\n    const angle = (i / 12) * Math.PI * 2;\n    crystal.position.set(Math.cos(angle) * 1.8, 0.8, Math.sin(angle) * 3.1);\n    scene.add(crystal);\n    crystals.push(crystal);\n  }\n\n  return {\n    crystals,\n    update(t) {\n      crystals.forEach((crystal, i) => {\n        crystal.position.y = 1.8 + Math.sin(t * 1.8 + i * 0.6) * 0.57;\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 12 BoxGeometry MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 2,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nRequirements: 1 x capsule -> CapsuleGeometry(0.5, 0.8, 8, 16), half-height 0.8/2+0.5 = 0.9; color navy -> 0x1e3a8a; material glossy -> MeshPhongMaterial.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 0.9.\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 3,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 8 x sphere -> SphereGeometry(0.9, 32, 16), radius 0.9; color lime -> 0x84cc16; material glossy -> MeshPhongMaterial.\nLayout: circle of 12, radius 3.8. Animation: spin on y at 1.8 rad/s.\nFloor: resting on the floor: y = half-height 1.\nReturn { balls, update(t) } from setupOctahedrons(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function setupOctahedrons(scene) {\n  const geometry = new THREE.OctahedronGeometry(0.6);\n  const material = new THREE.MeshPhongMaterial({ color: 0x84cc16, shininess: 100 });\n  const crystals = [];\n  for (let i = 0; i < 8; i++) {\n    const crystal = new THREE.Mesh(geometry, material);\n    const angle = (i / 10) * Math.PI * 2;\n    crystal.position.set(Math.cos(angle) * 2.3, 0.6, Math.sin(angle) * 3.8);\n    crystal.castShadow = true;\n    group.add(crystal);\n    crystals.push(crystal);\n  }\n\n  return {\n    crystals,\n    update(t) {\n      crystals.forEach((crystal, i) => {\n        crystal.material.color.setHSL((t * 0.18 + i / 12) % 1, 0.75, 0.55);\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: module never creates a WebGLRenderer"
+   ],
+   "runs": false
+  },
+  {
+   "id": 4,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x tet -> CylinderGeometry(0.5, 0.5, 1, 32), half-height 0.5; color lime -> 0x84cc16; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.21.\nFloor: max scale 1 + 0.21 -> y = 0.5 * 1.21 + 0.02 = 0.66 so the largest size still clears the floor.\nReturn { ring, update(t) } from setupBlackTorus(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function setupBlackTorus(scene) {\n  const ring = new THREE.Mesh(\n    new THREE.TorusKnotGeometry(0.5, 0.2, 128, 16),\n    new THREE.MeshPhysicalMaterial({ color: 0x84cc16, roughness: 0.05, transmission: 1, thickness: 0.6 })\n  );\n  knot.position.y = 1.2;\n  scene.add(knot);\n\n  return {\n    knot,\n    update(t) {\n      knot.scale.setScalar(1 + Math.sin(t * 1.2) * 0.23);\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: module never creates a WebGLRenderer"
+   ],
+   "runs": false
+  },
+  {
+   "id": 5,
+   "gen": "gen_compound",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x capsule -> CapsuleGeometry(0.4, 1.2, 8, 16), half-height 1.2/2+0.4 = 1; color olive -> 0x65a30d; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 1.\nReturn { capsule } from createCapsule(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addCapsule(scene) {\n  const capsule = new THREE.Mesh(\n    new THREE.CapsuleGeometry(0.3, 0.8, 8, 16),\n    new THREE.MeshPhysicalMaterial({ color: 0x65a30d, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })\n  );\n  capsule.position.y = 0.8;\n  capsule.castShadow = true;\n  scene.add(capsule);\n  return { capsule };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 1 CylinderGeometry color 0x92400e, found 0",
+    "expected >= 1 ConeGeometry color 0x10b981, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 6,
+   "gen": "gen_picking",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements:     <> 6 > Kate > Jude and the > Kate.\nLayout: row of 7 along x, spacing 1.8. Animation: bob: y = 1.1 + sin(t * 1.1) * 0.41.\nFor = 1.31.\nReturn { tet } from buildCube(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createDust(scene) {\n  const group = new THREE.Group();\n  const w = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.2, metalness: 0.2 })\n  );\n  cube.position.y = 0.9;\n  cube.castShadow = true;\n  scene.add(cube);\n\n  return {\n    cube,\n    update(t) {\n      cube.rotation.x = t * 1.2;\n      cube.rotation.y = t * 0.98;\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: Unexpected token ')'"
+   ],
+   "runs": false
+  },
+  {
+   "id": 7,
+   "gen": "gen_particles",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x box -> BoxGeometry(1, 1, 1), half-height 0.5; color rose -> 0xf43f5e; material glossy -> MeshPhongMaterial.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 0.5.\nReturn { box } from createBox(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createBox(scene) {\n  const box = new THREE.Mesh(\n    new THREE.BoxGeometry(1, 1, 1),\n    new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.2, metalness: 0.2 })\n  );\n  box.position.y = 0.5;\n  scene.add(box);\n\n  return {\n    box,\n    update(t) {\n      box.position.y = 1.1 + Math.sin(t * 1.1) * 0.23;\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected a Points cloud with >= 1000 points, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 8,
+   "gen": "gen_instanced",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x peach box -> BoxGeometry(2, 1.4, 2), half-height 0.7; color navy -> 0x1e3a8a; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: single mesh at the origin. Animation: tumble: x at 0.7, y at 0.49 rad/s.\nFloor: tumbling on x/y can point any corner down, so y = bounding radius 0.53 + 0.1 = 0.6.\nReturn { pillar, update(t) } from spawnBlackPyramide).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function spawnBlackPyramide) {\n  const pillar = new THREE.Mesh(\n    new THREE.CylinderGeometry(0.9, 0.4, 0.9, 16),\n    new THREE.MeshPhysicalMaterial({ color: 0x1e3a8a, roughness: 0.05, transmission: 1, thickness: 0.6 })\n  );\n  pillar.position.y = 0.6;\n  scene.add(pyramid);\n\n  return {\n    pillar.castShadow = true;\n  scene.add(pyramid = new THREE.Mesh(\n    new THREE.ConeGeometry(0.8, 1.2, 4),\n    new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.15, metalness: 0.2 })\n  );\n  pillar.castShadow = true;\n  scene.add(pyramid);\n\n  return {\n    pillar.scale.setScalar);\n  }\n\n  return {\n    pillars,\n    update(t) {\n      pillar.rotation.x = t * 1.2;\n      pillar.rotation.y = t * 0.98;\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: Unexpected token ')'"
+   ],
+   "runs": false
+  },
+  {
+   "id": 9,
+   "gen": "gen_keyboard",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x cone -> ConeGeometry(0.6, 1.4, 32), half-height 0.7; color gold -> 0xf59e0b; material glossy -> MeshPhongMaterial.\nLayout: single mesh at the origin. Animation: spin on y at 0.9 rad/s.\nFloor: resting on the floor: y = half-height 0.7.\nReturn { cone, update(t) } from setupCone(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createOrbitingLights(scene) {\n  const cone = new THREE.Mesh(\n    new THREE.ConeGeometry(0.6, 1.4, 32),\n    new THREE.MeshPhongMaterial({ color: 0xf59e0b, shininess: 100 })\n  );\n  cone.position.y = 0.5;\n  scene.add(cone);\n\n  return {\n    cone,\n    update(t) {\n      cone.position.y = 0.5 + Math.abs(Math.sin(t * 3.1)) * 0.9;\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "ConeGeometry clips below the floor y=0 (min.y=-0.016)",
+    "ConeGeometry clips below the floor y=0 (min.y=-0.191)",
+    "ConeGeometry clips below the floor y=0 (min.y=-0.033)",
+    "ConeGeometry clips below the floor y=0 (min.y=-0.192)",
+    "ConeGeometry clips below the floor y=0 (min.y=-0.032)",
+    "ConeGeometry clips below the floor y=0 (min.y=-0.017)"
+   ],
+   "runs": true
+  }
+ ]
+}

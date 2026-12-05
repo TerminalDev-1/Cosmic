@@ -394,7 +394,8 @@ Honest reading:
 - **Gate decision (Talmeez, 2026-12-05): the >= 99% routing-agreement gate is dropped.** Routing agreement stays
   as a printed diagnostic only. SQ is judged on val BPC vs INT8 and the benchmarks.
 - **25-minute SQ stage (2026-12-05, `run_sq_stage25.bat`, log `bench/sq_v1/sq_4b_stage25.log`):** 4B `--sq` from `200m`, `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4`, WSD peak `2e-5`, `cosmic_omni_v6` (20% replay), 1,500 s: zero spikes, `1,493` real tok/s steady, `3.94 GB` VRAM, running val (24 ex.) `0.1323 -> 0.0924`, **final val `0.2654 -> 0.1991`** (256 fixed ex.; 10-min runs ended at INT8 `0.2165` / SQ `0.2187`), routing diagnostic `78.6%`. Test checkpoint on gpupc: `cosmic_v07_4b_sq_test_2026-12-05-1326.ccosmic` (v0.7 stays paused).
-- Status: **opt-in (`--sq`)**. The 25-minute stage confirmed quality holds over a longer run; making it the 4B default is Talmeez's call.
+- **SQ benchmarks (`run_bench_sq_test.bat`, needs `--opt4`: without it SQ masters + INT8 momentum need ~7.9 GB pinned RAM and fail on gpupc):** fast Three.js (10 prompts, temp 0.25, same scorer) `200m` code `10/10`, runs `4/10`, pass `0/10` vs SQ test code `9/10`, runs `5/10`, pass `0/10`; prompt-shuffle diagnostic on the 74 fixed drills: SQ test `0.1377 -> 0.1940` (**+41%**, `200m`: `0.3430 -> 0.3736`, +9%), so the 25-min stage on drill-heavy v6 data made the model read the prompt far more (data effect, not SQ itself).
+- Status: **opt-in (`--sq`)**. The 25-minute stage and the benchmarks show quality holds; making it the 4B default is Talmeez's call.
 
 Updated order: **0b**, **1**, **2**, **2b**, **3**, **4** done.
 

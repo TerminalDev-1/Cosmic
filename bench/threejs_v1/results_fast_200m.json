@@ -1,0 +1,177 @@
+{
+ "summary": {
+  "name": "fast_200m",
+  "prompts": 10,
+  "answered": 10,
+  "has_code": 10,
+  "runs": 4,
+  "passed": 0,
+  "by_gen": {
+   "gen_object_function": {
+    "n": 3,
+    "runs": 2,
+    "passed": 0
+   },
+   "gen_module": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_compound": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_picking": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   },
+   "gen_particles": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_instanced": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_keyboard": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   }
+  }
+ },
+ "rows": [
+  {
+   "id": 0,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: a gray tet tet tet to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.\nCublic needs } from setup to to normalized device coords (-1..1, y fliped) using the canvas rect, raycaster.setFromCamera, intersectObjects.\nThe function needs camera and renderer, so it takes (scene, camera, renderer).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addClickramids(scene, camera, renderer) {\n  const geometry = new THREE.ConeGeometry(1, 1, 32);\n  const cones = [];\n  for (let i = 0; i < 4; i++) {\n    const cone = new THREE.Mesh(geometry, new THREE.MeshToonMaterial({ color: 0xfdba74, shininess: 100 }));\n    cone.position.y = 0.5;\n  cone.castShadow = true;\n  scene.add(cone);\n  return { cone };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: Unexpected end of input"
+   ],
+   "runs": false
+  },
+  {
+   "id": 1,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x icosahedron -> I IcosahedronGeometry(0.6), vertices at radius 1), base color: animated hue; -> 0x6ee7b7; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 0.5.\nReturn { gem, update(t) } from buildIcosahedron(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createDust(scene) {\n  const gem = new THREE.Mesh(\n    new THREE.IcosahedronGeometry(1),\n    new THREE.MeshPhysicalMaterial({ color: 0x6ee7b7, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })\n  );\n  gem.position.y = 0.8;\n  scene.add(gem);\n\n  return {\n    gem,\n    update(t) {\n      gem.position.y = 1.1 + Math.sin(t * 1.3 + (1) * 0.23);\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "IcosahedronGeometry clips below the floor y=0 (min.y=-0.202)",
+    "IcosahedronGeometry clips below the floor y=0 (min.y=-0.407)",
+    "IcosahedronGeometry clips below the floor y=0 (min.y=-0.571)",
+    "IcosahedronGeometry clips below the floor y=0 (min.y=-0.686)",
+    "IcosahedronGeometry clips below the floor y=0 (min.y=-0.744)",
+    "IcosahedronGeometry clips below the floor y=0 (min.y=-0.742)"
+   ],
+   "runs": true
+  },
+  {
+   "id": 2,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x capsule -> CapsuleGeometry(0.5, 1.2, 8, 16), half-height 0.6; color gold -> 0xf59e0b; material glossy -> MeshPhongMaterial.\nLayout: single mesh at the origin. Animation: tumble: x at 1.8, y at 1.26 rad/s.\nFloor: tumbling on x/y can point any corner down, so y = bounding radius 1.31 + 0.1 = 1.31.\nReturn { capsule, update(t) } from createCapsule(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildCapsule(scene) {\n  const capsule = new THREE.Mesh(\n    new THREE.CapsuleGeometry(0.3, 1.2, 8, 16),\n    new THREE.MeshPhongMaterial({ color: 0xf59e0b, shininess: 80 })\n  );\n  capsule.position.y = 0.9;\n  capsule.castShadow = true;\n  scene.add(capsule);\n\n  return {\n    capsule,\n    update(t) {\n      capsule.position.y = 1.2 + Math.abs(Math.sin(t * 1.2)) * 1.3;\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 10 DodecahedronGeometry color 0x3b82f6 MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 3,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x torus -> TorusGeometry(0.9, 0.12, 16, 64) standing upright, half-height 1.15; color lime -> 0x84cc16; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 1.15.\nReturn { capsule } from spawnCrimsonCubes(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildCubes(scene) {\n  const geometry = new THREE.BoxGeometry(1, 1, 1);\n  const material = new THREE.MeshPhysicalMaterial({ color: 0x84cc16, roughness: 0.05, transmission: 1, thickness: 0.6 });\n  const cubes = [];\n  for (let i = 0; i < 6; i++) {\n    const cube = new THREE.Mesh(geometry, material);\n    const angle = (i / 10) * Math.PI * 2;\n    cube.position.set(Math.cos(angle) * 2.3, 0.9, Math.sin(angle) * 3.9);\n    cube.castShadow = true;\n    scene.add(cube);\n    cubes.push(cube);\n  }\n\n  return {\n    cubes,\n    update(t) {\n      cubes.forEach((cube, i) => {\n        cube.rotation.y = t * 0.8 + i * 0.4;\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: module never creates a WebGLRenderer"
+   ],
+   "runs": false
+  },
+  {
+   "id": 4,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x torus knot -> TorusKnotGeometry(0.4, 0.15, 128, 16), half-height 1.5*0.4+0.15 = 0.75; color gold -> 0xf59e0b; material glossy -> MeshPhongMaterial.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 0.8.\nReturn { capsule } from createCrimsonCrimsonCrimsonCube(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createCrimsonCrimsonCube(scene) {\n  const cube = new THREE.Mesh(\n    new THREE.BoxGeometry(0.8, 0.8, 0.8),\n    new THREE.MeshPhongMaterial({ color: 0xf59e0b, shininess: 80 })\n  );\n  cube.position.y = 0.55 + Math.abs(Math.sin(t * 1.2;\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: missing ) after argument list"
+   ],
+   "runs": false
+  },
+  {
+   "id": 5,
+   "gen": "gen_compound",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nIterate through each sublist and extend the flat output list.\n</think>\n```python\ndef transpose(matrix: list[list[int]]) -> list[list[int]]:\n    return [list(col) for col in zip(*matrix)]\n```\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 6,
+   "gen": "gen_picking",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 6 x tet in below `lo` or above `hi` tet -> Cap, 1.2, 32), half-height 0.9; color gold -> 0xf59e0b; material cartoon -> MeshToonMaterial.\nLayout: single mesh at the origin. Animation: hue cycles with setHSL (each mesh owns its material).\nFloor: resting on the floor: y = half-height 0.5.\nReturn { tet } from buildTetetCones(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildTetCones(scene) {\n  const geometry = new THREE.ConeGeometry(0.8, 1.2, 4);\n  const material = new THREE.MeshToonMaterial({ color: 0xf59e0b });\n  const group = new THREE.Group();\n  scene.add(group);\n  const cubes = [];\n  for (let i = 0; i < 6; i++) {\n    const cube = new THREE.Mesh(geometry, material);\n    const angle = (i / 10) * Math.PI * 2;\n    cube.position.set(Math.cos(angle) * 2.3, 1.1, Math.sin(angle) * 3.4);\n    cube.castShadow = true;\n    scene.add(cube);\n    cubes.push(cube);\n  }\n\n  return {\n    cubes,\n    update(t) {\n      cubes.forEach((cube, i) => {\n        cube.rotation.y = t * 0.9 + i * 0.4;\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 4 CylinderGeometry color 0x6ee7b7, found 0",
+    "expected a \"pointermove\" event listener"
+   ],
+   "runs": true
+  },
+  {
+   "id": 7,
+   "gen": "gen_particles",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x octahedron -> OctahedronGeometry(0.5), vertices at radius 0.5; color gold -> 0xf59e0b; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 0.5.\nReturn { tetn } from buildTori(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildTori(scene) {\n  const geometry = new THREE.TorusGeometry(0.5, 0.12, 16, 64);\n  const material = new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, roughness: 0.05, transmission: 1, thickness: 0.6 });\n  const crystals = [];\n  for (let i = 0; i < 6; i++) {\n    const cube = new THREE.Mesh(geometry, material);\n    cube.position.set((i - 3.5) * 1.3, 0.5, 0);\n    scene.add(crystal.rotation.y = to * 1.3;\n      crystal.rotation.y = t * 1.3;\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "runtime error: missing ) after argument list"
+   ],
+   "runs": false
+  },
+  {
+   "id": 8,
+   "gen": "gen_instanced",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nIterate backward from the array and spread itto a neces green and gently the necess\n</think>\n```python\ndef is_palindrome(s, by):\n    counts = {}\n    for i in range(2, int(n *):\n      if counts[ch] <> != i, 1:\n             return False\n    else:\n                out.append(item)\n    return out\n```\n",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 9,
+   "gen": "gen_keyboard",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x torus -> TorusGeometry(0.5, 0.12, 16, 64) standing upright, half-height 0.6; color lavender -> 0xc4b5fd; material glossy -> MeshPhongMaterial.\nLayout: single mesh at the origin. Animation: static.\nFloor: resting on the floor: y = half-height 1.\nReturn { capsule } from setupRoseSphere(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createHoseSphere(scene) {\n  const ball = new THREE.Mesh(\n    new THREE.SphereGeometry(0.4, 32, 16),\n    new THREE.MeshPhongMaterial({ color: 0xc4b5fd, shininess: 100 })\n  );\n  ball.position.y = 0.9;\n  scene.add(ball);\n\n  return {\n    ball,\n    update(t) {\n      ball.material.color.setHSL((t * 0.9) % 1, 0.75, 0.55);\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 1 ConeGeometry color 0xc4b5fd, found 0",
+    "expected a \"keydown\" event listener",
+    "expected a \"keyup\" event listener"
+   ],
+   "runs": true
+  }
+ ]
+}

@@ -10,12 +10,12 @@
 
 | Model | Architecture | Total / Active Params | Latest Checkpoint (`gpupc`) | Step | Corpus & Val BPC | 4-Bit Export (`RMSE` / BPC) | Peak VRAM | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :--- |
-| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, fixed `knowledge.rs` induction lookup, `<\|eot\|>`, `--aligned` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_225m.ccosmic` (`8.82 GB`, `CSK7`) | `1646` | `cosmic_omni_v6` (`0.1422` flair val) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.1534`) | `5.84 GB` | **Dead End (paused `2026-12-04`): not trained further; best generation checkpoint `200m` at [`VoidOSS/Cosmic-v0.7-4B-200-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-200-min). Work moved to throughput and Cosmic V2.** |
+| **`Cosmic v0.7` (`4.13B`)** | Sparse MoE `24E/Top-2`, Hybrid `BF16` Trunk + `Block-64 INT8-SR` Experts + Pinned-RAM `Cosmic Opt v4`, `ScopedAttention v2`, fixed `knowledge.rs` induction lookup, `<\|eot\|>`, `--aligned` | `4.13B` / `499.41M` | `cosmic_v07_4b_omni_225m.ccosmic` (`8.82 GB`, `CSK7`; not on gpupc anymore, only `200m` is kept) | `1646` | `cosmic_omni_v6` (`0.1422` flair val) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`3.85 GB`, `0.00127` / `0.1534`) | `5.84 GB` | **Dead End (paused `2026-12-04`): not trained further; best generation checkpoint `200m` at [`VoidOSS/Cosmic-v0.7-4B-200-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-200-min). Work moved to throughput and Cosmic V2.** |
 
 ### Stage 8 (`200m → 225m`, done) and what's next
 - **Stage 8:** `cosmic_omni_v6` (prompt-binding drills + minimal pairs, then visual-flair shaders / pendulums / showcase scenes, `20%` replay), steps `1472 → 1646`. Loss fell (flair val `1.1525 → 0.1422`) but the held-out Three.js benchmark regressed: `0/10` fast prompts run (`200m`: `4/10`), `0/4` flair prompts run (`demos/v07_225m`).
 - **Prompt-shuffle diagnostic (`tools/prompt_shuffle_diag.py`):** a wrong prompt raises answer loss only `10–15%` on both `200m` and `225m`, so the model leans on template priors instead of the request.
-- **Resume target:** newest is `cosmic_v07_4b_omni_225m.ccosmic` (`step = 1646`), but `200m` (`step = 1472`) generates better: ask Talmeez which to resume.
+- **Resume target:** `200m` (`step = 1472`): it is the only v0.7 checkpoint left on gpupc after the `2026-12-05` clean-up (`225m` is gone).
 
 ---
 
