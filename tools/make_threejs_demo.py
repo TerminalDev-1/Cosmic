@@ -72,27 +72,6 @@ renderer.setAnimationLoop((ms) => {
 """
 
 
-# Loaded before a full-module answer: every renderer.render() calls scene.onBeforeRender(renderer, scene, camera)
-# (a no-op on Object3D.prototype), so hooking it on Scene.prototype attaches OrbitControls to the model's own camera
-# on the first frame, aimed at the middle of what it built. (WebGLRenderer.render itself is defined per instance in
-# the constructor, so it cannot be wrapped on the prototype.) The model's code itself is not touched.
-ORBIT_HOOK = """<script type=module>
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-let controls = null;
-THREE.Scene.prototype.onBeforeRender = function (renderer, scene, camera) {
-  if (!controls && camera && camera.isPerspectiveCamera) {
-    controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.maxPolarAngle = Math.PI * 0.495; // never orbit under the floor
-    const box = new THREE.Box3();
-    scene.traverse((o) => { if ((o.isMesh || o.isPoints) && !(o.geometry && o.geometry.type === 'PlaneGeometry')) box.expandByObject(o); });
-    if (!box.isEmpty()) controls.target.copy(box.getCenter(new THREE.Vector3()));
-  }
-  if (controls) controls.update();
-};
-</script>"""
-
 
 def extract_code(answer):
     m = re.search(r"```(?:javascript|js)?\s*\n(.*?)(?:```|$)", answer, re.S)
@@ -108,8 +87,7 @@ def frame_doc(code, kind):
            "window.addEventListener('unhandledrejection',e=>{document.body.insertAdjacentHTML('beforeend',"
            "'<pre class=e>'+String(e.reason).replace(/</g,'&lt;')+'</pre>')});</script>")
     if kind == "module":
-        orbit = "" if "OrbitControls" in code else ORBIT_HOOK
-        body = orbit + "<script type=module>\n" + code.replace("</script", "<\\/script") + "\n</script>"
+        body = "<script type=module>\n" + code.replace("</script", "<\\/script") + "\n</script>"
     else:
         # The model's module is loaded from a Blob URL so it runs exactly as written. Its source travels
         # as a JSON string literal ("</" escaped so it can never close the surrounding <script> tag).
@@ -202,6 +180,7 @@ def main():
         runs.append(dict(label=label, summary=summ, scenes=[dict(
             doc=frame_doc(r["code"], r["kind"]) if r["code"] and r["runs"] else None,
             code=r["code"] if r["code"] and not r["runs"] else None,
+            viewer_camera=r["kind"] != "module",
             verdict="pass" if r["pass"] else ("runs" if r["runs"] else "fail"),
             errors=r["errors"][:3] if not r["pass"] else []) for r in rows]))
         json.dump(dict(model=a.title, run=label, summary=summ, prompts=prompts,
@@ -231,14 +210,15 @@ h1 {{ margin: 0; padding: 9px 14px; font-size: 14px; font-weight: 600; max-width
 .seg small {{ opacity: .7; margin-left: 5px; }}
 .bar {{ position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(720px, calc(100% - 28px));
   padding: 12px 14px; }}
-.row {{ display: flex; align-items: center; gap: 10px; }}
-.nav {{ border: 0; background: #eef2f7; color: #0f172a; width: 30px; height: 30px; border-radius: 50%;
-  font-size: 17px; line-height: 1; cursor: pointer; flex: none; }}
+.row {{ display: flex; align-items: center; gap: 8px; }}
+.nav {{ border: 0; background: #eef2f7; color: #0f172a; width: 38px; height: 38px; border-radius: 50%;
+  font-size: 20px; line-height: 1; cursor: pointer; flex: none; }}
 .nav:hover {{ background: #e2e8f0; }}
-.dots {{ display: flex; gap: 7px; flex: 1; justify-content: center; flex-wrap: wrap; }}
-.dots button {{ width: 13px; height: 13px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
-  outline: 2px solid transparent; outline-offset: 2px; }}
-.dots button.on {{ outline-color: #0f172a; }}
+.dots {{ display: flex; gap: 5px; flex: 1; justify-content: center; min-width: 0; }}
+.dots button {{ flex: 0 1 38px; min-width: 24px; height: 38px; border-radius: 11px; border: 1px solid #e2e8f0; padding: 0; cursor: pointer;
+  background: #f8fafc; color: #334155; font: 600 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif; }}
+.dots button:hover {{ background: #eef2f7; }}
+.dots button.on {{ background: #0f172a; border-color: #0f172a; color: #fff; }}
 .pass {{ background: #10b981; }} .runs {{ background: #f59e0b; }} .fail {{ background: #ef4444; }}
 .prompt {{ margin-top: 10px; display: flex; gap: 9px; align-items: baseline; }}
 .pill {{ flex: none; color: #fff; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; }}
@@ -268,7 +248,7 @@ function render() {{
   $('runs').innerHTML = D.runs.map((r, i) =>
     `<button class="${{i === run ? 'on' : ''}}" data-r="${{i}}">${{r.label}}<small>${{r.summary.runs}}/${{r.summary.prompts}} run</small></button>`).join('');
   $('dots').innerHTML = D.runs[run].scenes.map((s, i) =>
-    `<button class="${{s.verdict}} ${{i === scene ? 'on' : ''}}" data-s="${{i}}" title="${{D.labels[i]}}" aria-label="${{D.labels[i]}}"></button>`).join('');
+    `<button class="${{i === scene ? 'on' : ''}}" data-s="${{i}}" title="${{D.labels[i]}}" aria-label="Scene ${{i + 1}}: ${{D.labels[i]}}">${{i + 1}}</button>`).join('');
   const s = D.runs[run].scenes[scene];
   document.querySelectorAll('.card').forEach((c) => c.remove());
   $('view').innerHTML = '';
@@ -286,7 +266,10 @@ function render() {{
   $('verdict').className = 'pill ' + s.verdict;
   $('verdict').textContent = VERDICT[s.verdict];
   $('prompt').textContent = D.prompts[scene];
-  $('hint').textContent = `Scene ${{scene + 1}} of ${{N}}` + (s.doc ? ' · drag to orbit, scroll to zoom' : '') + ' · ← → to switch';
+  const cam = !s.doc ? '' : s.viewer_camera
+    ? " · drag to orbit, scroll to zoom (the viewer's camera: the model only wrote the function that builds the objects)"
+    : " · camera exactly as the model's code sets it (no viewer controls added)";
+  $('hint').textContent = `Scene ${{scene + 1}} of ${{N}}` + cam + ' · ← → to switch';
 }}
 function step(d) {{ scene = (scene + d + N) % N; render(); }}
 document.addEventListener('click', (e) => {{
