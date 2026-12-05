@@ -171,7 +171,7 @@ def mat_code(rng, key, color):
     if key == "standard":
         return f"MeshStandardMaterial({{ color: {c}, roughness: {num(rng.choice([0.3, 0.4, 0.5, 0.6]))}, metalness: {num(rng.choice([0.0, 0.1, 0.2]))} }})"
     if key == "metal":
-        return f"MeshStandardMaterial({{ color: {c}, roughness: {num(rng.choice([0.15, 0.2, 0.3]))}, metalness: 1 }})"
+        return f"MeshStandardMaterial({{ color: {c}, roughness: {num(rng.choice([0.15, 0.2, 0.3]))}, metalness: {'0.8' if STYLE == 'polished' else '1'} }})"
     if key == "matte":
         return f"MeshLambertMaterial({{ color: {c} }})"
     if key == "glossy":
@@ -192,7 +192,7 @@ def mat_code(rng, key, color):
 
 
 def mat_note(key):
-    return {"standard": "MeshStandardMaterial", "metal": "metallic -> MeshStandardMaterial metalness 1",
+    return {"standard": "MeshStandardMaterial", "metal": "metallic -> MeshStandardMaterial metalness " + ("0.8" if STYLE == "polished" else "1"),
             "matte": "matte -> MeshLambertMaterial", "glossy": "glossy -> MeshPhongMaterial",
             "clearcoat": "car paint -> MeshPhysicalMaterial clearcoat", "glass": "glass -> MeshPhysicalMaterial transmission 1",
             "toon": "cartoon -> MeshToonMaterial", "unlit": "unlit -> MeshBasicMaterial",
@@ -279,7 +279,7 @@ def make_group_spec(rng, allow_holdout=False, only_holdout=False, single=None, l
         n = rows * cols
     return dict(shape=shape, anim=anim, layout=lay, mat=mat, color=color, n=n, rows=rows, cols=cols,
                 hover=(anim in ("none", "spin") and lay in ("single", "row", "circle") and rng.random() < 0.3),
-                cast=rng.random() < 0.7, shared=True)
+                cast=(rng.random() < 0.7) or STYLE == "polished", shared=True)
 
 
 def group_code(rng, g):
@@ -527,6 +527,14 @@ MOD_FRAMES = [
 # (older corpora are reproduced exactly); tools/gen_csm2a_v5.py fills it so those task kinds stop depending on one
 # fixed handful of sentences. Never put a benchmark frame here.
 EXTRA_FN_FRAMES = []
+# "plain" (default, every corpus up to csm2a_v5) or "polished" (csm2a_v6): metallic = metalness 0.8 instead of 1 (a
+# metalness-1 surface with no environment map renders almost black), every mesh casts shadows, and every full module
+# gets soft shadows, a hemisphere fill light and ACES filmic tone mapping even when the request did not ask for them.
+STYLE = "plain"
+# When set, the helper-function generators (objects, compound, particles, instanced, picking, keyboard, lighting) all
+# use this one sentence frame: tools/gen_csm2a_v6.py builds kind-contrast groups with it (same sentence, different kind
+# of object). Never set it to a benchmark frame.
+FRAME_OVERRIDE = None
 # Phrasings used ONLY by the benchmark (never in training).
 BENCH_FN_FRAMES = [
     "For my little Three.js project I want {obj}. Can you write the function?",
@@ -570,7 +578,7 @@ def gen_object_function(rng, bench=False):
     fn = camel(rng.choice(FN_VERBS), g["color"][0] if g["color"][2] and rng.random() < 0.5 else "", noun)
     code = wrap_function(rng, fn, c["setup"], c["update"], c["ret"])
     obj = group_phrase(rng, g)
-    prompt = rng.choice(BENCH_FN_FRAMES if bench else FN_FRAMES).format(obj=obj)
+    prompt = rng.choice(BENCH_FN_FRAMES if bench else ([FRAME_OVERRIDE] if FRAME_OVERRIDE else FN_FRAMES)).format(obj=obj)
     think = c["think"] + [f"Return {{ {c['ret']}{', update(t)' if c['update'] else ''} }} from {fn}(scene)."]
     checks = dict(meshes=c["checks_meshes"], floor=0, animated=c["animated"])
     return finish(prompt, think, code, "function", checks, fn=fn)
@@ -582,7 +590,9 @@ LIGHT_SETUPS = ["hemi", "ambient", "point", "spot"]
 def gen_module(rng, bench=False):
     g = make_group_spec(rng, only_holdout=bench)
     c = group_code(rng, g)
-    shadows = rng.random() < 0.55
+    asked_shadows = rng.random() < 0.55
+    polished = STYLE == "polished"
+    shadows = asked_shadows or polished
     controls = rng.random() < 0.5
     resize = rng.random() < 0.6
     fog = rng.random() < 0.3
@@ -605,6 +615,8 @@ def gen_module(rng, bench=False):
           "renderer.setSize(window.innerWidth, window.innerHeight);"]
     if shadows:
         L += ["renderer.shadowMap.enabled = true;", "renderer.shadowMap.type = THREE.PCFSoftShadowMap;"]
+    if polished:
+        L += ["renderer.toneMapping = THREE.ACESFilmicToneMapping;", "renderer.toneMappingExposure = 1.1;"]
     L.append("document.body.appendChild(renderer.domElement);")
     if controls:
         L += ["", "const controls = new OrbitControls(camera, renderer.domElement);", "controls.enableDamping = true;"]
@@ -633,8 +645,13 @@ def gen_module(rng, bench=False):
         lt = "AmbientLight + SpotLight aimed at the origin"
         checks["lights"] = [dict(type="SpotLight")]
         extras_txt.append(rng.choice(["a spotlight shining down", "a dramatic spotlight from above"]))
+    if polished and lights != "hemi":
+        L.append("scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.6));")
+        lt += " + HemisphereLight fill"
     if shadows:
         L.append(f"{key}.castShadow = true;")
+        if polished:
+            L += [f"{key}.shadow.mapSize.set(2048, 2048);"]
     L.append(f"scene.add({key});")
     L += ["", "const floor = new THREE.Mesh(", "  new THREE.PlaneGeometry(40, 40),",
           f"  new THREE.MeshStandardMaterial({{ color: {hx(floor_col)} }})", ");",
@@ -661,7 +678,7 @@ def gen_module(rng, bench=False):
         L.append("  controls.update();")
     L += ["  renderer.render(scene, camera);", "});"]
     code = "\n".join(L)
-    if shadows:
+    if asked_shadows:
         extras_txt.append(rng.choice(["soft shadows", "shadows on the floor", "shadow casting"]))
     if controls:
         extras_txt.append(rng.choice(["OrbitControls", "orbit controls so I can rotate the camera", "mouse orbit controls"]))
@@ -686,6 +703,9 @@ def gen_module(rng, bench=False):
             "resize: update camera.aspect, updateProjectionMatrix, renderer.setSize" if resize else ""] if x) + "."
         if (shadows or controls or resize) else "Extras: none.",
     ]
+    if polished:
+        think.append("Look: ACES filmic tone mapping, soft shadows and a hemisphere fill so the scene is shaded, not flat.")
+        checks["tone_mapping"] = "ACESFilmicToneMapping"
     checks.update(dict(meshes=c["checks_meshes"], lit=True, floor=0, animated=c["animated"],
                        shadows=shadows, resize=resize, fog=fog))
     if controls:
@@ -823,7 +843,7 @@ def gen_compound(rng, bench=False):
         "Write a Three.js function that builds {obj}.", "Using Three.js primitives, make {obj}.",
         "Create {obj} in Three.js out of basic shapes.", "Can you model {obj} with Three.js geometry? Put it in a function.",
         "build {obj} in three.js", "Give me a Three.js function for {obj} placed at x {x}, z {z}."] + EXTRA_FN_FRAMES
-    prompt = rng.choice(frames).format(obj=desc, x=num(x), z=num(z))
+    prompt = rng.choice([FRAME_OVERRIDE] if FRAME_OVERRIDE and not bench else frames).format(obj=desc, x=num(x), z=num(z))
     checks = dict(meshes=meshes, floor=0, animated=bool(upd))
     return finish(prompt, think, code, "function", checks, fn=fn)
 
@@ -871,7 +891,7 @@ def gen_particles(rng, bench=False):
     code = wrap_function(rng, fn, S, U, "points")
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function that creates {obj}.", "How do I make {obj} with Three.js Points?",
                                              "make {obj} in three js", "Create a particle system in Three.js: {obj}."] + EXTRA_FN_FRAMES
-    prompt = rng.choice(frames).format(obj=desc)
+    prompt = rng.choice([FRAME_OVERRIDE] if FRAME_OVERRIDE and not bench else frames).format(obj=desc)
     return finish(prompt, think, code, "function", dict(points=count, animated=motion != "none"), fn=fn)
 
 
@@ -902,7 +922,7 @@ def gen_instanced(rng, bench=False):
     code = wrap_function(rng, fn, S, U, "mesh")
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function that creates {obj} using InstancedMesh.", "Use THREE.InstancedMesh to build {obj}.",
                                              "How can I efficiently render {obj} in Three.js?", "make {obj} in three.js with instancing"] + EXTRA_FN_FRAMES
-    prompt = rng.choice(frames).format(obj=desc)
+    prompt = rng.choice([FRAME_OVERRIDE] if FRAME_OVERRIDE and not bench else frames).format(obj=desc)
     return finish(prompt, think, code, "function", dict(meshes=[dict(geometry="BoxGeometry", min=n * n, max=n * n)], floor=0, animated=animated), fn=fn)
 
 
@@ -953,7 +973,7 @@ def gen_picking(rng, bench=False):
              "The function needs camera and renderer, so it takes (scene, camera, renderer)."]
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function that creates {obj}.", "In Three.js, how do I make {obj}? Use a Raycaster.",
                                              "make {obj} in three js", "Create {obj} with Three.js raycasting."] + EXTRA_FN_FRAMES
-    prompt = rng.choice(frames).format(obj=desc)
+    prompt = rng.choice([FRAME_OVERRIDE] if FRAME_OVERRIDE and not bench else frames).format(obj=desc)
     checks = dict(meshes=[dict(geometry=sh["geo"], color=base[1], min=n, max=n)], floor=0, events=[ev])
     return finish(prompt, think, code, "function", checks, fn=fn)
 
@@ -985,7 +1005,7 @@ def gen_keyboard(rng, bench=False):
     desc = rng.choice([f"a {cn} {noun} I can move with WASD", f"a {cn} {noun} controlled by the arrow keys and WASD", f"keyboard movement for a {cn} {noun}"])
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function for {obj}.", "How do I make {obj} in Three.js?", "make {obj} in three js",
                                              "Create {obj} using Three.js, limited to a {lim} unit square."] + EXTRA_FN_FRAMES
-    prompt = rng.choice(frames).format(obj=desc, lim=lim * 2)
+    prompt = rng.choice([FRAME_OVERRIDE] if FRAME_OVERRIDE and not bench else frames).format(obj=desc, lim=lim * 2)
     checks = dict(meshes=[dict(geometry=sh["geo"], color=cv, min=1, max=1)], floor=0, events=["keydown", "keyup"])
     return finish(prompt, think, code, "function", checks, fn=fn)
 
@@ -1029,7 +1049,7 @@ def gen_lighting(rng, bench=False):
         fn, U, ret = "setupSunsetLighting", [], "sky, sun"
     code = wrap_function(rng, fn, S, U, ret)
     frames = BENCH_FN_FRAMES if bench else ["Write a Three.js function that sets up {obj}.", "How do I add {obj} in Three.js?", "give me {obj} for my three.js scene"]
-    prompt = rng.choice(frames).format(obj=desc)
+    prompt = rng.choice([FRAME_OVERRIDE] if FRAME_OVERRIDE and not bench else frames).format(obj=desc)
     return finish(prompt, think, code, "function", checks, fn=fn)
 
 
