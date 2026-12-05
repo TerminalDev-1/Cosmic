@@ -29,12 +29,13 @@ Full write-up in `COSMIC_V2.md` ("Step 4 result"), logs in `bench/sq_v1/`, scrip
   diagnostic only; CQ is judged on val BPC vs INT8 and benchmarks.
 - **25-minute CQ stage (2026-12-05, `run_sq_stage25.bat`, log `bench/sq_v1/sq_4b_stage25.log`):** 4B `--sq` from `200m`, `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4`, WSD peak `2e-5`, `cosmic_omni_v6` (20% replay), 1,500 s: zero spikes, `1,493` real tok/s steady, `3.94 GB` VRAM, running val (24 ex.) `0.1323 -> 0.0924`, **final val `0.2654 -> 0.1991`** (256 fixed ex.; 10-min runs ended at INT8 `0.2165` / CQ `0.2187`), routing diagnostic `78.6%`. Test checkpoint on gpupc: `cosmic_v07_4b_sq_test_2026-12-05-1326.ccosmic` (v0.7 stays paused).
 - **CQ benchmarks (`run_bench_sq_test.bat`, needs `--opt4`: without it CQ masters + INT8 momentum need ~7.9 GB pinned RAM and fail on gpupc):** fast Three.js (10 prompts, temp 0.25, same scorer) `200m` code `10/10`, runs `4/10`, pass `0/10` vs CQ test code `9/10`, runs `5/10`, pass `0/10`; prompt-shuffle diagnostic on the 74 fixed drills: CQ test `0.1377 -> 0.1940` (**+41%**, `200m`: `0.3430 -> 0.3736`, +9%), so the 25-min stage on drill-heavy v6 data made the model read the prompt far more (data effect, not CQ itself).
+- Second clean-up 2026-12-05 (Talmeez approved, 11.35 GB freed, 193.9 GB free): CQ test checkpoint, both Phase 0 50M checkpoints
+  and the raw Nsight profiles (`prof/`; summaries stay in `bench/profile/`) deleted. Left: `200m`, v0.6 `190m` (+cb4).
 - gpupc cleaned on 2026-12-05 (128.4 GB freed, 169.8 GB free): only `200m`, v0.6 `190m` (+cb4), the CQ test checkpoint and the two Phase 0 50M checkpoints remain.
 - Next A/Bs (VRAM rule scrapped 2026-12-05): `--sq` with `--batch 3`/`4` vs `2` (spend the freed ~1.8 GB on speed), and `--accum 8` vs `4` (halves master PCIe traffic per token, zero VRAM).
 - Possible follow-ups: hide the master PCIe traffic (only upload masters of experts that got tokens this step), and
   size a ~6B MoE into the freed ~1.8 GB.
 
 ## Later
-- Cosmic Attention slot kernel: speed and needle recall fix, then re-run the Phase 0 A/B (including M = 128).
-- Attention Storage Bus (`attention_storage.rs`).
+- ~~Cosmic Attention slot kernel / Attention Storage Bus~~: shelved 2026-12-05 (the memory path performed worse in Phase 0).
 - Remaining 4B idle (~6.5%): the end-of-micro-step optimizer drain (~38 ms) is the largest single wait.
