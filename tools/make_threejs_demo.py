@@ -184,7 +184,7 @@ def main():
 html, body {{ margin: 0; min-height: 100%; background: #0a0f1a; color: #e5e7eb; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }}
 body {{ display: flex; flex-direction: column; height: 100vh; overflow-x: hidden; }}
 header {{ display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 14px 20px; }}
-h1 {{ margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }}
+h1 {{ margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; overflow-wrap: anywhere; min-width: 0; }}
 .seg {{ display: inline-flex; background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 3px; }}
 .seg button {{ border: 0; background: none; color: #9ca3af; font: inherit; padding: 5px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }}
 .seg button.on {{ background: #1f2937; color: #f9fafb; }}

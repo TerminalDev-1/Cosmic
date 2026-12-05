@@ -101,7 +101,10 @@ def main():
     ap.add_argument("--seed", type=int, default=2026_12_05_3)
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
-    seen = {l.rstrip("\n").replace("\\n", "\n") for l in open(a.banned, encoding="utf-8")}
+    if a.banned.endswith(".jsonl"):  # one JSON string per line: survives any character inside a prompt
+        seen = {json.loads(l) for l in open(a.banned, encoding="utf-8") if l.strip()}
+    else:
+        seen = {l.rstrip("\n").replace("\\n", "\n") for l in open(a.banned, encoding="utf-8")}
     print(f"[banned] {len(seen):,} prompts", flush=True)
     rng = random.Random(a.seed)
 
