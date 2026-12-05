@@ -1,0 +1,118 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.60s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-2224.ccosmic @ step=2516
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: I'm CSM2A-1.5B, a language model built by Talmeez Ahmad. I'm the first model trained on CSM2A, the second generation of the Cosmic architecture, written from scratch in pure Rust and CUDA.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: I was built by Talmeez Ahmad, from the architecture to the training engine to the data I learned from.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: Once upon a time, there was a little girl named Lily. She loved to play with her toys and run around the house. One day, she wanted to play with her toys in the sun. She was very happy and wanted to show her friends the guitar.
+At the party, Lily saw a big toy on the ground. She wanted to play with it, but it was too hard. She took the toy and started to play with it. They played all day long, and the sun went down. Then, Lily was happy to have a new friend. They played together all day long, and they were the best of friends.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: Tell me a short story.
+Assistant: Once upon a time, there was a big house. In the house, there was a little girl named Lily. She loved to play with her toys and run around the house. One day, she saw a big box in the living room. She was curious and wanted to see what was inside the box.
+Lily opened the box and saw a little bird inside. The bird was happy and wanted to play with the bird. She thought it was a toy to play with the bird. She took the bird to it and started to play with it. The bird was very happy and played with the bird. They played all day long and had lots of fun. The bird was happy to have a new friend. And the
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Why is the sky blue during the day?
+Assistant: <think>
+Requirements: a sky blue down up by the sky blue (0x38bdf8), light cabin, 4 black wheels.
+Wheels: CylinderGeometry radius 0.36 rotated PI/2 on x so they roll along x, centered at y = 0.36 (touching the floor). Body bottom sits at y = 0.36: center 0.66. Cabin on top at 1.21.
+Group placed at (-1.8, 0, -1.1); everything rests on y = 0.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createCar(scene) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 1.2), new THREE.MeshStandardMaterial({ color: 0x38bdf8 }));
+  body.position.y = 0.66;
+  group.add(body);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.5, 1.0), new THREE.MeshStandardMaterial({ color: 0xe5e7eb }));
+  cabin.position.set(-0.2, 1.23, 0);
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: def is_palindrome(s):
+    s = s.lower()
+    if len(s) == 0:
+        return False
+    if len(s) == 0:
+        return False
+    
+    for i in range(len(s)):
+        if str(is_palindrome(str)):
+            return False
+        i = i + 1
+    return True
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 6>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: def sum_array(arr):
+    total = 0
+    for num in arr:
+        total += num
+    return total
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 7>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Start <think>
+A the apples.
+After receiving 10 more: apples + 10 = 34.
+After giving away 3: 4 - 3 = 13.
+</think>
+Maya has 13 apples now.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 8>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: spheres (SphereGeometry(0.4, 32, 16), radius 0.4), base color red -> 0xdc2626, click color gold -> 0xf59e0b.
+Each mesh gets its OWN material so recoloring one does not recolor all of them.
+Picking: on 'pointerdown' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.
+The function needs camera and renderer, so it takes (scene, camera, renderer).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addClickableSpheres(scene, camera, renderer) {
+  const geometry = new THREE.SphereGeometry(0.4, 32, 16);
+  const balls = [];
+  for (let i = 0; i < 5; i++) {
+    const ball = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5, metalness: 0.2 }));
+    ball.position.set((i - 2) * 1.1, 0.5, 0);
+    
+<<<COSMIC_END>>>

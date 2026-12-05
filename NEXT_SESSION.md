@@ -1,4 +1,4 @@
-# Next session — where things stand (updated 2026-12-05, after CSM2A-1.5B post-training run 4)
+# Next session — where things stand (updated 2026-12-05, after CSM2A-1.5B run 5)
 
 Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 
@@ -6,19 +6,21 @@ Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 
 - **Naming:** run numbers = old stage numbers. Run 1 = pretraining (`1821`); runs 2+ = post-training (never
   "fine-tuning"): run 2 `1904`, run 3 `2014`, run 4 `2130`, run 5 `2224` (Talmeez, 2026-12-05).
-- **Resume target:** `CSM2A-1.5B-2026-12-05-2130.ccosmic` (post-training run 4, step 2106, val `0.1767` on `csm2a_v4`). Flags:
+- **Resume target:** `CSM2A-1.5B-2026-12-05-2224.ccosmic` (run 5, step 2516, val `0.2104` on `csm2a_v5`). Flags:
   `--preset 1.5b --aligned --pack --batch 4 --seq 2048 --accum 4 --eval-examples 256 --step-stats <csv>` (spike fixes,
   routing bias and router 0.1x LR are on by default) `--attr-weight 3` (needs a marked corpus). Peak LR: run 3 `7.0e-5`,
-  run 4 `5.0e-5`, run 5 `4.0e-5`.
+  run 4 `5.0e-5`, run 5 `4.0e-5` (too hot: running val crept up at the peak). **Run 6 plan:** `--lr 2.5e-5 --decay-frac
+  0.6 --eval-running 48` (new flags; peak only for the first 40%).
 - **Checkpoints:** save only every 20–25 min (Talmeez): each 3.2 GB save + 4-bit export stalls training ~2.5 min. If a
   run has to be split, resume with `--offset-min M` so the WSD schedule continues.
-- **Open problems (measured, `bench/csm2a_v4/`):** fast bench pass `2/10` (runs `5/10`); rare task kinds (particles,
-  voxel terrain) loop; module prompts sometimes get a whole HTML page (cut by the 700-token cap); HTML pages plan the
-  asked colour in `<think>` but write another in the code; Python 0/2, English loops. Drill shuffle gap keeps growing
-  (+54% -> +145% -> +214% -> +385% -> +663%). Spike detector flags batch-mix noise on mixed corpora (re-tune on
+- **Open problems (measured, `bench/csm2a_v5/`):** fast bench pass `2/10` (code `8/10`, runs `5/10`); rare kinds now
+  phrased many ways but still grab the wrong template (tree -> WASD capsule, particles -> cube tower); voxel terrain is
+  right but cut off by the 700-token bench cap; HTML pages plan the asked colour in `<think>` and write another in the
+  code (plan -> code copy); English loops, stories ignore names, Python `1/2`. Drill shuffle gap keeps growing (+54% ->
+  +145% -> +214% -> +385% -> +663% -> +724%). Spike detector flags batch-mix noise on mixed corpora (re-tune on
   `bench/csm2a_v4/stepstats_s4.csv`; parked by Talmeez).
 - **Spike checks:** `python tools/step_stats_view.py <csv>` (fixed detector; `--selftest` on the CSVs in `bench/`).
-- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904/2014/2130` (+`_cb4`), milestone `csm2a_1p5b_s4_20m` (+`_cb4`, ask before deleting), v0.7 `200m`, v0.6 `190m` (+`_cb4`). The
+- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904/2014/2130/2224` (+`_cb4`), milestone `csm2a_1p5b_s4_20m` (+`_cb4`, ask before deleting), v0.7 `200m`, v0.6 `190m` (+`_cb4`). The
   in-between milestones were deleted (Talmeez, 18.94 GB): they are no longer uploaded to Hugging Face.
 
 ## Throughput plan status (`COSMIC_V2.md`, "Throughput plan")

@@ -23,13 +23,21 @@ use crate::bpe::BpeTokenizer;
 use crate::core::{CosmicConfig, CosmicModel, Rng};
 use crate::tokens::NumericVocab;
 
+/// --decay-frac F: share of the run spent in the cosine decay at the end of the WSD schedule (default 0.30: warmup 5%,
+/// flat until 70%, cosine to min_lr over the last 30%). A larger F leaves the peak LR sooner.
+static DECAY_FRAC_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3E99_999A); // 0.30f32
+/// --eval-running N: how many fixed val examples the running evals during --aligned training score (default 24).
+static EVAL_RUNNING_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(24);
+
 fn wsd_lr(frac: f32, max_lr: f32, min_lr: f32) -> f32 {
+    let decay = f32::from_bits(DECAY_FRAC_BITS.load(std::sync::atomic::Ordering::Relaxed));
+    let hold_end = (1.0 - decay).max(0.05);
     if frac < 0.05 {
         max_lr * (frac / 0.05)
-    } else if frac < 0.70 {
+    } else if frac < hold_end {
         max_lr
     } else {
-        let p = (frac - 0.70) / 0.30;
+        let p = ((frac - hold_end) / (1.0 - hold_end)).min(1.0);
         min_lr + 0.5 * (max_lr - min_lr) * (1.0 + (std::f32::consts::PI * p).cos())
     }
 }
@@ -546,10 +554,12 @@ fn run_gpu_mode(
     }
 
     let eval_full = EVAL_EXAMPLES.load(std::sync::atomic::Ordering::Relaxed);
-    const EVAL_RUNNING: usize = 24;
+    let eval_running = EVAL_RUNNING_N.load(std::sync::atomic::Ordering::Relaxed);
     if use_sft {
         let n_full = if eval_full == 0 { sft_val.len() } else { eval_full.min(sft_val.len()) };
-        println!("  [EVAL] initial / final / 4-bit evals score {} fixed val examples; running evals score the first {} of them", n_full, EVAL_RUNNING.min(n_full));
+        println!("  [EVAL] initial / final / 4-bit evals score {} fixed val examples; running evals score the first {} of them", n_full, eval_running.min(n_full));
+        let decay = f32::from_bits(DECAY_FRAC_BITS.load(std::sync::atomic::Ordering::Relaxed));
+        println!("  [LR] WSD: warmup 5%, peak until {:.0}%, cosine decay over the last {:.0}% of the run", (1.0 - decay).max(0.05) * 100.0, (1.0 - (1.0 - decay).max(0.05)) * 100.0);
     }
     let init_bpt = eval_gpu(eval_full, &mut h_idx, &mut h_tgt);
     println!(
@@ -611,7 +621,7 @@ fn run_gpu_mode(
         if el >= next_log {
             let tps = (total_toks as f64) / el;
             let cps = tps * chars_per_tok;
-            let vbpt = eval_gpu(EVAL_RUNNING, &mut h_idx, &mut h_tgt);
+            let vbpt = eval_gpu(eval_running, &mut h_idx, &mut h_tgt);
             let fill = if use_sft { format!(" | real {:.0} tok/s ({:.1}% of rows)", real_toks as f64 / el, 100.0 * real_toks as f64 / total_toks.max(1) as f64) } else { String::new() };
             println!(
                 "  [Cosmic v0.7 {}] t={:5.2}m | step={:4} | lr={:.2e} | {:6.0} tok/s ({:7.0} chars/s!){} | tr_BPC={:.4} | val_BPC={:.4} | recalls={}K | WIPEs={}",
@@ -641,7 +651,7 @@ fn run_gpu_mode(
             assert!(rc_cb == 0, "Failed to export milestone codebook {} (code {})", cb_tmp, rc_cb);
             fs::rename(&cb_tmp, &cb_final).expect("Failed atomic rename for milestone cb");
 
-            let vbpt_m = eval_gpu(EVAL_RUNNING, &mut h_idx, &mut h_tgt);
+            let vbpt_m = eval_gpu(eval_running, &mut h_idx, &mut h_tgt);
             println!(
                 "  [MILESTONE {} SAVED] t={:.2}m | step={} | val_BPC={:.4} | ckpt={} ({:.1} MB) | cb{}={} ({:.1} MB, RMSE={:.5})",
                 m_tag, tot_m, step, vbpt_m as f64 / chars_per_tok, ckpt_final, sz_mb, cb_bits, cb_final, cb_mb, rmse
@@ -1070,6 +1080,14 @@ fn main() {
             i += 2;
         } else if (args[i] == "--cq-refit" || args[i] == "--sq-refit") && i + 1 < args.len() {
             CQ_REFIT.store(args[i + 1].parse().unwrap_or(100), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
+        } else if args[i] == "--decay-frac" && i + 1 < args.len() {
+            let f: f32 = args[i + 1].parse().expect("bad --decay-frac");
+            assert!((0.05..=0.95).contains(&f), "--decay-frac must be in 0.05..0.95");
+            DECAY_FRAC_BITS.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            i += 2;
+        } else if args[i] == "--eval-running" && i + 1 < args.len() {
+            EVAL_RUNNING_N.store(args[i + 1].parse::<usize>().expect("bad --eval-running").max(1), std::sync::atomic::Ordering::Relaxed);
             i += 2;
         } else if args[i] == "--attr-weight" && i + 1 < args.len() {
             let w: f32 = args[i + 1].parse().expect("bad --attr-weight");
