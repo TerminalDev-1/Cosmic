@@ -380,6 +380,14 @@ momentum, packed answer-only training, 32{,}768 tokens per step and a warmup--st
 
 \StageOneTable{}
 
+A second, 25-minute stage resumed the fixed model on a new 12.6M-token mix: freshly generated and executed Three.js
+programs (33\%), the same kind of programs wrapped in complete standalone HTML pages (18\%), Python tasks (16\%), English
+(13\%) and 20\% replay of the Stage 1 data. It trained with no spikes at 7{,}153 real tokens per second and lowered
+validation BPC on the new mix from 0.623 to 0.361. On the benchmark, 4 of 10 programs ran (3 before) and still none met
+its specification; the shuffle test rose to +214\%. On held-out requests for complete HTML pages it never produced one,
+answering with bare JavaScript instead: one short stage, in which it saw about 1{,}200 such pages, was not enough to
+learn the new output format.
+
 \subsection{A negative result: loss is not prompt following}
 Our v0.7 4.13B model was trained in stages on synthetic Three.js data. Between its 200-minute and 225-minute
 checkpoints its validation loss fell substantially, but on a 10-prompt held-out benchmark (scored by executing the

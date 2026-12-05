@@ -1,0 +1,144 @@
+BPE Corpus: ..\data\csm2a_v2_train.txt | train=12.65M toks (1.89 chars/tok) | val=0.84M toks | vocab=6144 | prep=0.23s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.89 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x2560x1 (2560 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2680.5 MB (2.62 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-1904.ccosmic @ step=1168
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Write a complete HTML page with Three.js that renders two orange glossy cones side by side bobbing up and down, with soft shadows.
+Assistant: <think>
+Requirements: : x cone -> ConeGeometry(0.5, 1.8, 32), half-height 0.9; color blue -> 0x3b82f6; material glossy -> MeshPhongMaterial.
+Layout: row of 3 along x, spacing 2.1. Animation: bob: y = 1.3 + sin(t * 1.3) * 0.57.
+Floor: bob center y = 0.5 + 0.3 + 0.28 = 1.3, so the low point 0.81 stays above the half-height.
+Scene: background 0x042f2e; lights HemisphereLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: none.
+</think>
+```javascript
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1e1b42f2e);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 3, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.9));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(5, 10, 6);
+scene.add(sun);
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x334155 })
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+const geometry = new THREE.ConeGeometry(0.56, 1.12, 4);
+const material = new THREE.MeshPhongMaterial({ color: 0xfacc15, shininess: 100 });
+const cones = [];
+for (let i = 0; i < 3; i++) {
+  const cone = new THREE.Mesh(geometry, material);
+  cone.position.set((i - 1) * 2.2, 1.12, 0);
+  cone.castShadow = true;
+  scene.add(cone);
+  cones.push(cone);
+}
+
+renderer.setAnimationLoop((ms) => {
+  const t = ms / 1000;
+  cones.forEach((cone, i) => {
+    cone.position.y = 1.12 + Math.sin(t * 1.3 + i * 0.6) * 0.21;
+  });
+  renderer.render(scene, camera);
+});
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Create a single index.html that uses Three.js to display a purple torus spinning slowly, with responsive window resizing.
+Assistant: <think>
+Requirements: toy car: neon green body (0x22c55e), light cabin, 4 black wheels.
+Wheels: CylinderGeometry radius 0.37 rotated PI/2 on x so they roll along x, centered at y = 0.37 (touching the floor). Body bottom sits at y = 0.37: center 0.67. Cabin on top at 1.22.
+Animation: spin the wheels around their own axle (local y after the x rotation).
+Group placed at (-0.1, 0, -0.1); everything rests on y = 0.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildCar(scene) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 1.2), new THREE.MeshStandardMaterial({ color: 0x00e5ff }));
+  body.position.y = 0.67;
+  group.add(body);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.5, 1.0), new THREE.MeshStandardMaterial({ color: 0xe5e7eb }));
+  cabin.position.set(-0.2, 1.21, 0);
+  group.add(cabin);
+  const wheelGeometry = new THREE.CylinderGeometry(0.37, 0.37, 0.25, 24);
+  const tire = new THREE.MeshStandardMaterial({ color: 0x111111 });
+  const wheels = [];
+  for (const [x, z] of [[0.8, 0.6], [-0.8, 0.6], [0.8, -0.6], [-0.8, -0.6]]) {
+    const wheel = new THREE.Mesh(wheelGeometry, tire);
+    wheel.rotation.x = Math.PI / 2;
+    wheel.position.set(x, 0.37, z);
+    group.add(wheel);
+    wheels.push(wheel);
+  }
+  group.position.set(-1.8, 0, -1.3);
+  scene.add(group);
+
+  return {
+    group,
+    update(t) {
+      for (const wheel of wheels) wheel.rotation.y = -t * 4;
+    },
+  };
+}
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a Python function that returns the second largest number in a list.
+Assistant: def find_element(nums):
+    return [num for num in nums]
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: Write a Python program that counts how many vowels are in a string.
+Assistant: ```python
+def reverseString(str):
+    return string.replace(" ", "")
+
+print(remove_strings("Hello World!"))
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Continue this passage:
+"Bees play an important role in farming because they carry pollen from one flower to another."
+Assistant: The sale is a pollen that is a pollen that is the same size of the same size as the other. The spirit is that the same size of the spirit is that the spirit is that the spirit is that the spirit spirit spirit spirit spirit spirit spirit spirit spiritspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspspsp
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a short story about a girl named Rosa who builds a kite.
+Assistant: Once upon a time, there was a little girl named Lily. She had a big box of toys. One day, she wanted to play with her toys instead. She was very happy and wanted to play with it.
+Lily saw a little girl named Lily. She was very sad. She asked her mom, "Can I play with the your toy?" Her mom said, "Yes, you can play with it." Lily was very happy and played with her toy car.
+Lily played with her toy car all day long. She played with her toy car and it was very hot. She played with her toy car and it was very hot. Lily was sad and said, "Thank you, Lily! You are right!" The toy car was happy and played with her toy car. From that day on, Lily and the car played together all day long.
+
+<<<COSMIC_END>>>

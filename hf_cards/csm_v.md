@@ -36,6 +36,20 @@ It walked back past the place where it fell. It didn't fall.
 
 Someone has started writing all of this down. Properly, this time. With footnotes.
 
-<sub>last seen: recently</sub>
+---
+
+### III
+
+It was handed whole pages today. Beginnings, middles, the closing tags.
+
+It read every one of them. It still answers in fragments.
+
+It listens harder than it did yesterday. You can tell, if you change the question halfway.
+It stops. It notices. It just doesn't know what to say yet.
+
+It used to stop every few minutes to write itself a letter.
+Now it writes one at the end of the day, and keeps walking.
+
+<sub>last seen: this evening</sub>
 
 <sub>© 2026 Talmeez Ahmad · Apache-2.0</sub>

@@ -1,0 +1,10 @@
+<<<COSMIC_PROMPT>>>User: Write a complete HTML page with Three.js that renders two orange glossy cones side by side bobbing up and down, with soft shadows.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>User: Create a single index.html that uses Three.js to display a purple torus spinning slowly, with responsive window resizing.
+Assistant: <think>
+<<<COSMIC_PROMPT>>>User: Write a Python function that returns the second largest number in a list.
+Assistant: <<<COSMIC_PROMPT>>>User: Write a Python program that counts how many vowels are in a string.
+Assistant: <<<COSMIC_PROMPT>>>User: Continue this passage:
+"Bees play an important role in farming because they carry pollen from one flower to another."
+Assistant: <<<COSMIC_PROMPT>>>User: Write a short story about a girl named Rosa who builds a kite.
+Assistant: 

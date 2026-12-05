@@ -1,0 +1,171 @@
+{
+ "summary": {
+  "name": "csm2a_s2",
+  "prompts": 10,
+  "answered": 10,
+  "has_code": 7,
+  "runs": 4,
+  "passed": 0,
+  "by_gen": {
+   "gen_object_function": {
+    "n": 3,
+    "runs": 3,
+    "passed": 0
+   },
+   "gen_module": {
+    "n": 2,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_compound": {
+    "n": 1,
+    "runs": 1,
+    "passed": 0
+   },
+   "gen_picking": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_particles": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_instanced": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   },
+   "gen_keyboard": {
+    "n": 1,
+    "runs": 0,
+    "passed": 0
+   }
+  }
+ },
+ "rows": [
+  {
+   "id": 0,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 8 x capsule -> CapsuleGeometry(0.4, 0.8, 8, 16), half-height 0.8/2+0.4 = 0.8; color neon green -> 0x22c55e; material metallic -> MeshStandardMaterial metalness 1.\nLayout: row of 8 along x, spacing 1.8. Animation: bounce: y = 0.8 + |sin(t * 2.5)| * 1.8.\nFloor: y = 0.8 + |sin| * 1.8: the half-height 0.8 keeps the bottom exactly on y = 0 at each landing.\nReturn { capsules, update(t) } from addCapsules(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addCapsules(scene) {\n  const geometry = new THREE.CapsuleGeometry(0.4, 0.8, 8, 16);\n  const material = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.3, metalness: 1 });\n  const capsules = [];\n  for (let i = 0; i < 8; i++) {\n    const capsule = new THREE.Mesh(geometry, material);\n    capsule.position.set((i - 3.5) * 1.8, 0.8, 0);\n    capsule.castShadow = true;\n    scene.add(capsule);\n    capsules.push(capsule);\n  }\n\n  return {\n    capsules,\n    update(t) {\n      capsules.forEach((capsule, i) => {\n        capsule.position.y = 0.8 + Math.abs(Math.sin(t * 2.1 + i * 0.5)) * 1.7;\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 8 TorusGeometry color 0x6366f1 MeshStandardMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 1,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 12 x capsule -> CapsuleGeometry(0.28, 0.84, 8, 16), half-height 0.84/2+0.28 = 0.7; color: animated hue; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: 4 x 3 grid, spacing 1.5. Animation: hue cycles with setHSL (each mesh owns its material).\nFloor: resting on the floor: y = half-height 0.7.\nReturn { capsules, update(t) } from buildCapsules(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildCapsules(scene) {\n  const geometry = new THREE.CapsuleGeometry(0.4, 0.84, 8, 16);\n  const capsules = [];\n  for (let row = 0; row < 4; row++) {\n    for (let col = 0; col < 4; col++) {\n      const capsule = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({ color: 0x3b82f6, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 }));\n      capsule.position.set((col - 1.5) * 1.5, 0.7, (row - 1.5) * 1.5);\n      capsule.castShadow = true;\n      scene.add(capsule);\n      capsules.push(capsule);\n    }\n  }\n\n  return {\n    capsules,\n    update(t) {\n      capsules.forEach((capsule, i) => {\n        capsule.material.color.setHSL((t * 0.14 + i / 12) % 1, 0.75, 0.55);\n      });\n    },\n  };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "CapsuleGeometry clips below the floor y=0 (min.y=-0.120)",
+    "expected >= 12 BoxGeometry MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 2,
+   "gen": "gen_object_function",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 5 x dodecahedron -> DodecahedronGeometry(0.6), vertices at radius 0.6; color lavender -> 0xc4b5fd; material car paint -> MeshPhysicalMaterial clearcoat.\nLayout: circle of 5, radius 1.8. Animation: the whole group rotates at 1.3 rad/s.\nFloor: resting on the floor: y = half-height 0.6.\nReturn { dodecas, update(t) } from setupDodecahedrons(scene).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function setupDodecahedrons(scene) {\n  const geometry = new THREE.DodecahedronGeometry(0.6);\n  const material = new THREE.MeshPhysicalMaterial({ color: 0xc4b5fd, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });\n  const dodecas = [];\n  for (let i = 0; i < 5; i++) {\n    const dodeca = new THREE.Mesh(geometry, material);\n    const angle = (i / 5) * Math.PI * 2;\n    dodeca.position.set(Math.cos(angle) * 1.8, 0.6, Math.sin(angle) * 1.8);\n    dodeca.castShadow = true;\n    scene.add(dodeca);\n    dodecas.push(dodeca);\n  }\n  return { dodecas };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected >= 10 DodecahedronGeometry color 0x3b82f6 MeshBasicMaterial, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 3,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nRequirements: circle (circle * radius 3.2, height 2.5) circle of 5, radius 2.3.2 Animation: the whole group rotates at 0.7 rad/s.\nLayout: circle of 10, radius 3.2 Animation: the whole group rotates at 1.2 rad/s.\nFloor: resting on the floor: y = half-height 1.\nScene: background 0x18181b; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.\nExtras: OrbitControls with damping, controls.update() every frame, resize: update camera.aspect, updateProjectionMatrix, renderer.setSize.\nPage: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type=\"module\">.\n</think>\n```html\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Three.js Demo</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <style>\n    body { margin: 0; overflow: hidden; }\n  </style>\n  <script type=\"importmap\">\n    {\n      \"imports\": {\n        \"three\": \"https://unpkg.com/three@0.160.0/build/three.module.js\",\n        \"three/addons/\": \"https://unpkg.com/three@0.160.0/examples/jsm/\"\n      }\n    }\n  </script>\n</head>\n<body>\n  <script type=\"module\">\n    import * as THREE from 'three';\n    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';\n\n    const scene = new THREE.Scene();\n    scene.background = ne",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 4,
+   "gen": "gen_module",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 1 x capsule -> CapsuleGeometry(0.5, 1.2, 8, 16), half-height 1.2/2+0.5 = 1.1; color navy -> 0x1e3a8a; material cartoon -> MeshToonMaterial.\nLayout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.21.\nFloor: max scale 1 + 0.21 -> y = 1.1 * 1.21 + 0.02 = 1.25 so the largest size still clears the floor.\nScene: background 0x0b0f19; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.\nExtras: none.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nconst scene = new THREE.Scene();\nscene.background = new THREE.Color(0x1e1b4b);\n\nconst camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);\ncamera.position.set(0, 3, 8);\n\nconst renderer = new THREE.WebGLRenderer({ antialias: true });\nrenderer.setSize(window.innerWidth, window.innerHeight);\ndocument.body.appendChild(renderer.domElement);\n\nscene.add(new THREE.AmbientLight(0xffffff, 0.5));\nconst sun = new THREE.DirectionalLight(0xffffff, 1.8);\nsun.position.set(-4, 9, 5);\nscene.add(sun);\n\nconst floor = new THREE.Mesh(\n  new THREE.PlaneGeometry(40, 40),\n  new THREE.MeshStandardMaterial({ color: 0x3f3f46 })\n);\nfloor.rotation.x = -Math.PI / 2;\nscene.add(floor);\n\nconst capsule = new THREE.Mesh(\n  new THREE.CapsuleGeometry(0.5, 1.2, 8, 16),\n  new THREE.MeshToonMaterial({ color: 0x374151 })\n);\ncapsule.position.y = 1.1;\ncapsule.castShadow = true;\nscene.add(capsule);\n\nwindow.addEventListener('resize', () => {\n  camera.aspect = window.innerWidth / window.innerHeight;\n  camera.updateProjectionMatrix();\n  renderer.setSize(window.innerWidth",
+   "pass": false,
+   "errors": [
+    "runtime error: missing ) after argument list"
+   ],
+   "runs": false
+  },
+  {
+   "id": 5,
+   "gen": "gen_compound",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: tree = brown trunk (CylinderGeometry h 1.5) + green cone canopy (0x16a34a, h 2.5).\nStacking: trunk center y = 1.5/2 = 0.75; canopy center y = 1.5 + 2.2.\nGroup placed at (-2.4, 0, -2.3); everything rests on y = 0.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function buildTree(scene) {\n  const group = new THREE.Group();\n  const trunk = new THREE.Mesh(\n    new THREE.CylinderGeometry(0.2, 0.2, 1.5, 16),\n    new THREE.MeshStandardMaterial({ color: 0x92400e })\n  );\n  trunk.position.y = 0.75;\n  group.add(trunk);\n  const leaves = new THREE.Mesh(\n    new THREE.ConeGeometry(0.9, 1.7, 24),\n    new THREE.MeshStandardMaterial({ color: 0x16a34a })\n  );\n  leaves.position.y = 2.3;\n  group.add(leaves);\n  group.position.set(-2.3, 0, -0.7);\n  scene.add(group);\n  return { group };\n}\n```\n",
+   "pass": false,
+   "errors": [
+    "expected >= 1 ConeGeometry color 0x10b981, found 0"
+   ],
+   "runs": true
+  },
+  {
+   "id": 6,
+   "gen": "gen_picking",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: 4 cylinders (CylinderGeometry(0.6, 0.6, 1.4, 32), half-height 0.7), base color gold -> 0xf59e0b, hover color teal -> 0x14b8a6.\nEach mesh gets its OWN material so recoloring one does not recolor all of them.\nPicking: on 'pointermove' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.\nThe function needs camera and renderer, so it takes (scene, camera, renderer).\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function addHoverableCylinders(scene, camera, renderer) {\n  const geometry = new THREE.CylinderGeometry(0.6, 0.6, 1.4, 32);\n  const pillars = [];\n  for (let i = 0; i < 7; i++) {\n    const pillar = new THREE.Mesh(geometry, new THREE.MeshToonMaterial({ color: 0x00e5ff }));\n    pillar.position.set((i - 1.5) * 2.4, 1.0);\n    pillar.castShadow = true;\n    scene.add(pillar);\n    pillars.push(pillar);\n  }\n  const raycaster = new THREE.Raycaster();\n  const pointer = new THREE.Vector2();\n  const base = new THREE.Color(0x3b82f6);\n  const highlight = new THREE.Color(0xec4899);\n  renderer.domElement.addEventListener('pointermove', (event) => {\n    const rect = renderer.domElement.getBoundingClientRect();\n    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;\n    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;\n    raycaster.setFromCamera(pointer, camera);\n    const hit = raycaster.intersectObjects(pillars)[0];\n    for (const pillar ",
+   "pass": false,
+   "errors": [
+    "runtime error: Missing initializer in const declaration"
+   ],
+   "runs": false
+  },
+  {
+   "id": 7,
+   "gen": "gen_particles",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nRequirements: wrap to take care of the wrap by height) and return the key with the highest count.\nTo hue;\nTo hue is a function in a huge tower. It is used to use the hue to use the hue to use the hue to use the hue to use the hue to to be used to use the hue to to be used to use the temperature to be used to use the temperature to be used to treat to treat the treat to be used to temperature to temperature to temperature to tree tree tree to tree tree tree tree tree to tree tree tree tree tree tree tree tree tree tree tree tree tree tree tree tree tree treetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreetreereetreereetreereetreetreereetreetreereetreereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereereeree",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 8,
+   "gen": "gen_instanced",
+   "answered": true,
+   "has_code": false,
+   "answer": "<think>\nThe brown switch the colors and switch the colors and switch the colors and switch it on and switch its colors. The brown jui and swits its colors material.\nThe swits the colors and swits its colors. It is a soft and swits its colors. It is a switch soft and switch its its swits its colors. It is swits its switswitswitswitswitswitswitswitswitswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswswsw",
+   "pass": false,
+   "errors": [
+    "no code block"
+   ],
+   "runs": false
+  },
+  {
+   "id": 9,
+   "gen": "gen_keyboard",
+   "answered": true,
+   "has_code": true,
+   "answer": "<think>\nRequirements: brown cone (0x92400e) the player moves with WASD and the arrow keys at 6 units/s, kept inside -5..5.\nTrack held keys in a Set via keydown/keyup on window; move by speed * dt (frame-rate independent, dt capped at 0.1 s).\nResting on the floor: y = half-height 0.75; clamp x/z with THREE.MathUtils.clamp.\n</think>\n```javascript\nimport * as THREE from 'three';\n\nexport function createPlayer(scene) {\n  const player = new THREE.Mesh(\n    new THREE.ConeGeometry(0.5, 1, 32),\n    new THREE.MeshStandardMaterial({ color: 0x22c55e })\n  );\n  player.position.y = 0.5;\n  player.castShadow = true;\n  scene.add(player);\n  const keys = new Set();\n  window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));\n  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));\n  let last = 0;\n\n  return {\n    player,\n    update(t) {\n      const dt = Math.min(t - last, 0.1);\n      last = t;\n      const step = 5 * dt;\n      if (keys.has('w') || keys.has('arrowup')) player.position.z -= step;\n      if (keys.has('s') || keys.has('arrowdown')) player.position.z += step;\n      if (keys.has('a') || keys.has('arrowleft')) player.position.x -= step;\n      if (keys.has('d') || keys.has('arrowright')) player.position.x += step;\n     ",
+   "pass": false,
+   "errors": [
+    "runtime error: Unexpected end of input"
+   ],
+   "runs": false
+  }
+ ]
+}

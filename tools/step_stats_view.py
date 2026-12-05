@@ -88,8 +88,8 @@ def main():
     groups = [g for g in groups if any(float(r[g + "_upd"]) > 0 for r in rows)]
     loss = [float(r["loss_bits"]) for r in rows]
     spikes = find_spikes(loss, jump, k, hold, window)
-    print(f"{len(rows)} steps, {len(spikes)} spikes (loss > max({jump}, {k:g} x noise) over the {BASE}-step median, "
-          f"held for {hold} steps)")
+    print(f"{len(rows)} steps, {len(spikes)} spikes ({hold}-step mean loss > max({jump}, {k:g} x noise / sqrt({hold})) "
+          f"over the {BASE}-step median)")
 
     def show(lo, hi):
         print("step  loss    lm_lgt  rt_lgt(L)   cnt min/max | " + " ".join(f"{g[:9]:>14}" for g in groups))
