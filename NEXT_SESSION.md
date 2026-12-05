@@ -27,7 +27,8 @@ Design is in `COSMIC_V2.md` ("Space Quantization (SQ)"). In short:
 - Router and BF16 trunk stay as they are.
 - Gate: routing agreement >= 99% between the SQ model and its full-precision master on the same inputs.
 
-To do, in order (estimate ~3–3.5 h total):
+To do, in order (estimate ~1–1.5 h total: steps 0b–3 took ~17–40 min each by commit times; ~25–35 min of
+that is fixed gpupc build + equal-time A/B run time, debug rounds are the main risk):
 1. Write the implementation spec: kernels (palette dequant in the GEMM path, re-quantize after update), pinned-RAM
    layout and size for masters, VRAM math for 4B and ~6B, checkpoint format.
 2. Build it behind a flag (e.g. `--sq`), with start-up self-tests (dequant vs CPU reference, re-quantize round
