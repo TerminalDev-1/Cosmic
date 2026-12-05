@@ -341,7 +341,55 @@ The remaining `6.5%` idle is elsewhere (the end-of-micro-step optimizer drain, `
 Kept on by default because it is exact, simpler for later grouped-GEMM work, and removes 259 host stalls per
 micro-step at no cost.
 
-Updated order: **0b**, **1**, **2**, **2b**, **3** done -> **4** Space Quantization.
+### Step 4 result: Space Quantization (2026-12-05, `--sq`, opt-in, `run_sq_ab.bat`, logs in `bench/sq_v1/`)
+
+**Design correction.** The spec above said "4-bit Cosmic Compression palettes (16 learned values per block of 64)".
+That format stores 16 BF16 palette values *per block*: 32 B palette + 32 B codes per 64 weights = **1.00 B/param**,
+no smaller than INT8 experts (1.03 B/param). It could never halve expert VRAM. What was built keeps the learned
+16-value palette but shares **one palette per expert tensor**, plus the existing FP16 block-64 absmax scale:
+
+- GPU copy: weight = `palette[code] * block_scale`, 4-bit codes + 2 B / 64 weights = **0.53 B/param**.
+- Palettes: Lloyd-Max fit on the histogram of each tensor's INT8 master (`q / 127` units, 255 distinct values, exact),
+  plus a lookup table INT8 value -> nearest code. Re-fit at start-up, after every load and every `--sq-refit N`
+  optimizer steps (default 100, step boundary only).
+- Masters: the INT8 experts (same layout as today) move to pinned RAM. They cross PCIe only on the last
+  micro-step (when the weights change), through the step-2 overlap pipeline (new master staging buffer, the size of
+  one tensor). The optimizer kernel updates the master and writes its new 4-bit code in the same pass.
+- Checkpoints are unchanged (`CSK7`, INT8 masters): `--sq` runs resume any INT8 checkpoint and save checkpoints any
+  INT8 run can resume.
+- Requires `--int8-weights --pinned-opt` (the 4b preset has both).
+- Start-up self-test `SPACE QUANTIZATION`: palettes sorted inside [-1, 1] and lookup table = nearest value; GPU
+  dequant vs CPU reference bit-identical (`0` mismatches); every code = nearest palette value to its master, at
+  start-up and after a real optimizer update (`0` mismatches); SQ vs master relative RMSE `0.09`. The
+  `OPTIMIZER OVERLAP` self-test now covers the SQ path too (serial vs overlapped, codes included: `0` bytes differ).
+- Routing agreement (`[SQ] routing agreement`, initial and final eval, first 64 fixed examples): share of
+  (layer, token) top-2 expert sets that match between the SQ model and a forward pass run from its INT8 masters.
+
+A/B, equal wall time, same seed and data, all with `--pack --opt4`, overlap and async MoE on:
+
+| Run | Experts | Final val BPC (256 fixed ex.) | Real tok/s | VRAM | Routing agreement |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| 50M MoE 8E/Top-2, from scratch, 300 s | INT8 | 0.1661 | 32,472 | 2,462 MB | - |
+| 50M MoE 8E/Top-2, from scratch, 300 s | **SQ** | **0.1640** | 32,135 (-1%) | **2,397 MB** | 85.9% -> 95.2% |
+| 4B from `200m`, `--lr 2e-5`, 600 s | INT8 | 0.2165 (from 0.2644) | 1,685 | 5,915 MB | - |
+| 4B from `200m`, `--lr 2e-5`, 600 s | **SQ** | 0.2187 (from 0.2654) | 1,499 (-11%) | **4,037 MB (-1.84 GB)** | 80.7% -> 79.1% |
+
+(VRAM = allocated after init, same measurement for both arms. 4B pinned RAM with SQ: 3.78 GB masters + 2.22 GB
+`--opt4` momentum.)
+
+Honest reading:
+- **VRAM: target met.** 4B expert storage `~3.9 GB -> 2.0 GB` (1,890 MB codes + 118 MB scales), total `5.78 ->
+  3.94 GB`. That headroom is what a ~6B MoE needs.
+- **Quality holds.** Quantizing the trained `200m` model straight to SQ costs `+0.001` BPC (0.2644 -> 0.2654) with
+  no training; after 10 minutes SQ is within 1% of INT8 on the 4B and ties it on the 50M (single runs each).
+- **Speed: -11% on the 4B** (the INT8 masters now travel 3.78 GB each way per optimizer step over PCIe), ~-1% on 50M.
+- **Routing-agreement gate (>= 99%) fails:** 95% on the 50M, 79-81% on the 4B. About one in five (layer, token)
+  expert pairs differs from what the INT8 masters would pick, yet the loss is the same, so the flips are between
+  near-tied experts. The gate as written measures closeness to the masters, which the model never runs; the loss
+  and benchmarks are the quality test. Whether to drop or relax that gate is Talmeez's call.
+- Status: **opt-in (`--sq`)**, not the default, until the gate question is settled and a longer run confirms quality.
+
+Updated order: **0b**, **1**, **2**, **2b**, **3**, **4** done.
 
 ## Open questions
 

@@ -1127,10 +1127,13 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     float lr, float beta1, float beta2,
     float bc1_inv, float bc2_sqrt_inv,
     float weight_decay, uint32_t step_seed,
-    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off, int m4
+    int is_first_micro, int is_last_micro, float inv_accum, size_t rng_off, int m4,
+    uint8_t* __restrict__ sq_codes, const uint8_t* __restrict__ sq_lut
 ) {
     // rng_off: index of element 0 of this launch inside its whole tensor (chunked launches use the same
     // stochastic-rounding stream as one launch over the whole tensor, so results are bit-identical)
+    // sq_codes / sq_lut (Space Quantization, else NULL): w_i8 is the INT8 master (staged from pinned RAM);
+    // after the update its 4-bit palette code (lut[q + 128]) is written to the GPU copy, two codes per byte.
     size_t blk_id = (size_t)blockIdx.x;
     int tid = threadIdx.x; // 0 .. 63
     size_t idx = blk_id * VOPT_BLK + (size_t)tid;
@@ -1139,6 +1142,7 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
     __shared__ float sm_g2[VOPT_BLK];
     __shared__ float sm_mabs[VOPT_BLK];
     __shared__ float sm_wabs[VOPT_BLK];
+    __shared__ uint8_t sm_code[VOPT_BLK];
     __shared__ float s_gclip;
     __shared__ float s_new_mscale;
     __shared__ float s_new_wscale;
@@ -1213,9 +1217,49 @@ __global__ void cosmic_optimizer_v4_i8w_block64_kernel(
             float frac = q_f - q_lo;
             float r = hash_u01(step_seed ^ (uint32_t)(idx + rng_off));
             float q_sr = q_lo + (r < frac ? 1.0f : 0.0f);
-            w_i8[idx] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q_sr));
+            int8_t qv = (int8_t)fmaxf(-127.0f, fminf(127.0f, q_sr));
+            w_i8[idx] = qv;
+            if (sq_codes) sm_code[tid] = sq_lut[(int)qv + 128];
+        } else if (sq_codes) {
+            sm_code[tid] = 0;
+        }
+        if (sq_codes) {
+            __syncthreads();
+            if (((tid & 1) == 0) && valid) sq_codes[idx >> 1] = (uint8_t)(sm_code[tid] | (sm_code[tid + 1] << 4));
         }
     }
+}
+
+// Space Quantization (SQ): expert weight = palette[code] * block scale. The palette (16 values in [-1, 1],
+// learned per expert tensor by Lloyd-Max on the INT8 masters) is shared by the whole tensor, the FP16 scale is
+// the master's block-64 absmax, so the GPU copy costs 4 bits + 2/64 bytes = 0.53 B/param (INT8: 1.03 B/param).
+__global__ void sq_dequant_kernel(const uint8_t* __restrict__ codes, const __half* __restrict__ scale,
+    const float* __restrict__ pal, __nv_bfloat16* __restrict__ dst, size_t cnt) {
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= cnt) return;
+    unsigned c = (codes[i >> 1] >> ((i & 1) * 4)) & 15u;
+    dst[i] = __float2bfloat16(pal[c] * __half2float(scale[i / VOPT_BLK]));
+}
+
+// Encode INT8 masters to 4-bit codes through the tensor's lookup table (nearest palette value), 2 codes / byte.
+__global__ void sq_encode_kernel(const int8_t* __restrict__ w_i8, const uint8_t* __restrict__ lut,
+    uint8_t* __restrict__ codes, size_t cnt) {
+    size_t j = (size_t)blockIdx.x * blockDim.x + threadIdx.x; // byte index
+    if (2 * j >= cnt) return;
+    unsigned lo = lut[(int)w_i8[2 * j] + 128];
+    unsigned hi = (2 * j + 1 < cnt) ? lut[(int)w_i8[2 * j + 1] + 128] : 0u;
+    codes[j] = (uint8_t)(lo | (hi << 4));
+}
+
+// Histogram of INT8 master values of one tensor (256 bins, value q in bin q + 128).
+__global__ void sq_hist_kernel(const int8_t* __restrict__ w_i8, size_t cnt, unsigned int* __restrict__ hist) {
+    __shared__ unsigned int h[256];
+    for (int k = threadIdx.x; k < 256; k += blockDim.x) h[k] = 0;
+    __syncthreads();
+    for (size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < cnt; i += (size_t)gridDim.x * blockDim.x)
+        atomicAdd(&h[(int)w_i8[i] + 128], 1u);
+    __syncthreads();
+    for (int k = threadIdx.x; k < 256; k += blockDim.x) if (h[k]) atomicAdd(&hist[k], h[k]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1314,18 +1358,46 @@ typedef struct {
     // Used by every kernel that carries state along the sequence, only while pack_on = 1.
     uint16_t *d_lpos;
     int pack_on;
+    // Space Quantization (--sq): experts on the GPU as 4-bit palette codes + the FP16 block scales (w_scale);
+    // the INT8 masters (params_i8) live in pinned RAM and cross PCIe only for the last micro-step's update.
+    int use_sq, sq_ntens;
+    uint8_t *sq_codes;   // GPU, expert_params / 2 bytes
+    float *sq_pal;       // GPU, 16 per expert tensor
+    uint8_t *sq_lut;     // GPU, 256 per expert tensor (INT8 value -> code)
+    int8_t *opt_w_i8_dev; // GPU staging for master chunks (same slots as the momentum staging)
 } CosmicV6Engine;
 
 static CosmicV6Engine G;
 #define LPOS() ((const uint16_t*)(G.pack_on ? G.d_lpos : NULL))
+
+static int g_sq = 0, g_sq_refit = 100; // --sq, --sq-refit N (optimizer steps between palette re-fits; 0 = never)
+static int g_sq_master_fwd = 0;        // forward from the INT8 masters instead of the SQ codes (routing agreement)
+static int* g_route_cap = NULL;        // when set, forward_layer copies each layer's top-k expert ids here
+// Expert tensor id: tensors are registered (layer, expert) major, gate/up (D x 2F) then down (F x D)
+static inline int sq_tid(size_t w_off) {
+    size_t rel = w_off - G.trunk_params, pair_sz = (size_t)3 * G.D * G.F;
+    size_t pair = rel / pair_sz, within = rel - pair * pair_sz;
+    return (int)(pair * 2 + (within >= (size_t)2 * G.D * G.F ? 1 : 0));
+}
 
 // Fetch weight tensor as BF16 pointer:
 // Trunk tensors (< trunk_params) are always BF16; Expert FFNs (>= trunk_params) dequantize on-the-fly when use_int8_w=1!
 static inline const __nv_bfloat16* get_w_bf16(size_t w_off, size_t blk_off, size_t cnt, __nv_bfloat16* stage) {
     if (!G.use_int8_w || w_off < G.trunk_params) return G.params_bf16 + w_off;
     size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+    size_t rel = w_off - G.trunk_params;
+    if (G.use_sq && !g_sq_master_fwd) {
+        sq_dequant_kernel<<<(unsigned int)((cnt + 255) / 256), 256>>>(
+            G.sq_codes + rel / 2, G.w_scale + (blk_off - G.trunk_blocks), G.sq_pal + (size_t)sq_tid(w_off) * 16, stage, cnt);
+        return stage;
+    }
+    const int8_t* src = G.params_i8 + rel;
+    if (G.use_sq) { // masters are in pinned RAM: stage the tensor first
+        CUDA_CHECK(cudaMemcpyAsync(G.opt_w_i8_dev, src, cnt, cudaMemcpyHostToDevice, 0));
+        src = G.opt_w_i8_dev;
+    }
     dequant_block64_i8_to_bf16_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
-        G.params_i8 + (w_off - G.trunk_params), G.w_scale + (blk_off - G.trunk_blocks), stage, cnt);
+        src, G.w_scale + (blk_off - G.trunk_blocks), stage, cnt);
     return stage;
 }
 
@@ -1349,13 +1421,18 @@ static unsigned m4_i8_to_nib(int8_t q) {
 // One optimizer launch over [e0, e0 + ne) of a tensor (block-aligned), momentum at m / ms / vr.
 static void opt_launch(size_t w_off, size_t blk_off, size_t e0, size_t ne, int8_t* m, __half* ms, __half* vr,
     float lr, float wd, float b1, float b2, float bc1_inv, float bc2_sqrt_inv, uint32_t seed,
-    int is_first_micro, int is_last_micro, float inv_accum) {
+    int is_first_micro, int is_last_micro, float inv_accum, int8_t* wst = NULL) {
+    // wst (SQ only): this chunk's INT8 master, staged on the GPU
     size_t nb = (ne + VOPT_BLK - 1) / VOPT_BLK, b0 = e0 / VOPT_BLK;
     if (G.use_int8_w && w_off >= G.trunk_params) {
+        size_t rel = w_off - G.trunk_params;
+        int8_t* wp = G.params_i8 + rel + e0;
+        uint8_t* codes = NULL; const uint8_t* lut = NULL;
+        if (G.use_sq) { wp = wst; codes = G.sq_codes + (rel + e0) / 2; lut = G.sq_lut + (size_t)sq_tid(w_off) * 256; }
         cosmic_optimizer_v4_i8w_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
-            G.params_i8 + (w_off - G.trunk_params) + e0, G.w_scale + (blk_off - G.trunk_blocks) + b0, G.grad_scratch + e0,
+            wp, G.w_scale + (blk_off - G.trunk_blocks) + b0, G.grad_scratch + e0,
             m, ms, vr, ne, lr, b1, b2, bc1_inv, bc2_sqrt_inv, wd, seed ^ (uint32_t)w_off,
-            is_first_micro, is_last_micro, inv_accum, e0, g_m4);
+            is_first_micro, is_last_micro, inv_accum, e0, g_m4, codes, lut);
     } else {
         cosmic_optimizer_v4_block64_kernel<<<(unsigned int)nb, VOPT_BLK>>>(
             G.params_bf16 + w_off + e0, G.grad_scratch + e0,
@@ -1374,6 +1451,9 @@ static void run_opt_step(
 ) {
     size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
     if (g_m4 && ((w_off | cnt) & 1)) { fprintf(stderr, "[FATAL] --opt4 needs even tensor offsets/sizes\n"); exit(1); }
+    // SQ: the INT8 master moves only when the weights change (last micro-step)
+    int sq_w = G.use_sq && w_off >= G.trunk_params && is_last_micro;
+    const int8_t* h_w = sq_w ? G.params_i8 + (w_off - G.trunk_params) : NULL;
     if (!G.use_pinned_opt) { // momentum lives on the GPU
         opt_launch(w_off, blk_off, 0, cnt, G.m_i8 + MB(w_off), G.m_scale + blk_off, G.v_rms + blk_off,
             lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
@@ -1383,8 +1463,10 @@ static void run_opt_step(
         CUDA_CHECK(cudaMemcpyAsync(G.opt_m_i8_dev,    G.m_i8 + MB(w_off),  MB(cnt),               cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpyAsync(G.opt_m_scale_dev, G.m_scale + blk_off, nblk * sizeof(__half), cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpyAsync(G.opt_v_rms_dev,   G.v_rms + blk_off,   nblk * sizeof(__half), cudaMemcpyHostToDevice));
+        if (sq_w) CUDA_CHECK(cudaMemcpyAsync(G.opt_w_i8_dev, h_w, cnt, cudaMemcpyHostToDevice));
         opt_launch(w_off, blk_off, 0, cnt, G.opt_m_i8_dev, G.opt_m_scale_dev, G.opt_v_rms_dev,
-            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
+            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum, G.opt_w_i8_dev);
+        if (sq_w) CUDA_CHECK(cudaMemcpyAsync((void*)h_w, G.opt_w_i8_dev, cnt, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + MB(w_off),  G.opt_m_i8_dev,    MB(cnt),               cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off, G.opt_m_scale_dev, nblk * sizeof(__half), cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off,   G.opt_v_rms_dev,   nblk * sizeof(__half), cudaMemcpyDeviceToHost));
@@ -1403,16 +1485,19 @@ static void run_opt_step(
         int8_t* m  = G.opt_m_i8_dev    + MB((size_t)sl * ch_blk * VOPT_BLK);
         __half* ms = G.opt_m_scale_dev + (size_t)sl * ch_blk;
         __half* vr = G.opt_v_rms_dev   + (size_t)sl * ch_blk;
+        int8_t* wst = G.use_sq ? G.opt_w_i8_dev + (size_t)sl * ch_blk * VOPT_BLK : NULL;
         CUDA_CHECK(cudaStreamWaitEvent(G.s_h2d, G.ev_free[sl], 0));
+        if (sq_w) CUDA_CHECK(cudaMemcpyAsync(wst, h_w + e0, ne, cudaMemcpyHostToDevice, G.s_h2d));
         CUDA_CHECK(cudaMemcpyAsync(m,  G.m_i8 + MB(w_off + e0),  MB(ne),              cudaMemcpyHostToDevice, G.s_h2d));
         CUDA_CHECK(cudaMemcpyAsync(ms, G.m_scale + blk_off + b0, nb * sizeof(__half), cudaMemcpyHostToDevice, G.s_h2d));
         CUDA_CHECK(cudaMemcpyAsync(vr, G.v_rms + blk_off + b0,   nb * sizeof(__half), cudaMemcpyHostToDevice, G.s_h2d));
         CUDA_CHECK(cudaEventRecord(G.ev_in[sl], G.s_h2d));
         CUDA_CHECK(cudaStreamWaitEvent(0, G.ev_in[sl], 0));
         opt_launch(w_off, blk_off, e0, ne, m, ms, vr,
-            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum);
+            lr, wd, b1, b2, bc1_inv, bc2_sqrt_inv, seed, is_first_micro, is_last_micro, inv_accum, wst);
         CUDA_CHECK(cudaEventRecord(G.ev_done[sl], 0));
         CUDA_CHECK(cudaStreamWaitEvent(G.s_d2h, G.ev_done[sl], 0));
+        if (sq_w) CUDA_CHECK(cudaMemcpyAsync((void*)(h_w + e0), wst, ne, cudaMemcpyDeviceToHost, G.s_d2h));
         CUDA_CHECK(cudaMemcpyAsync(G.m_i8 + MB(w_off + e0),  m,  MB(ne),              cudaMemcpyDeviceToHost, G.s_d2h));
         CUDA_CHECK(cudaMemcpyAsync(G.m_scale + blk_off + b0, ms, nb * sizeof(__half), cudaMemcpyDeviceToHost, G.s_d2h));
         CUDA_CHECK(cudaMemcpyAsync(G.v_rms + blk_off + b0,   vr, nb * sizeof(__half), cudaMemcpyDeviceToHost, G.s_d2h));
@@ -1542,6 +1627,8 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
         CUDA_CHECK(cudaMemset(G.moe_exp_counts, 0, (size_t)E * sizeof(int)));
         moe_topk_route_kernel<<<(N + blk - 1) / blk, blk>>>(
             G.moe_r_logits, G.moe_top_idx, G.moe_top_w, G.moe_probs, G.moe_exp_counts, N, E, K);
+        if (g_route_cap)
+            CUDA_CHECK(cudaMemcpyAsync(g_route_cap + (size_t)l * N * K, G.moe_top_idx, (size_t)N * K * sizeof(int), cudaMemcpyDeviceToDevice, 0));
 
         int *h_counts = G.h_moe_counts, *h_offsets = G.h_moe_offsets;
         if (g_moe_async) {
@@ -1605,6 +1692,87 @@ static void forward_pass(int B, int T, const uint16_t* d_idx, int track_stats, i
 }
 
 // ---------------------------------------------------------------------------
+// Space Quantization host side: per-tensor palette fit (Lloyd-Max on the INT8 master histogram) + re-encode
+// ---------------------------------------------------------------------------
+struct SqTensor { size_t off, blk, cnt; };
+static std::vector<SqTensor> g_sq_tens; // index = sq_tid(off)
+
+// 16 palette values (normalized units q / 127, sorted) minimizing the squared error over the histogram, and
+// the INT8 -> code lookup table (nearest palette value, ties to the lower one).
+static void sq_fit_palette(const unsigned long long* hist, float* pal, uint8_t* lut) {
+    double w[256], x[256], tot = 0.0;
+    for (int j = 0; j < 256; j++) { w[j] = (double)hist[j]; x[j] = (double)(j - 128) / 127.0; tot += w[j]; }
+    double c[16];
+    if (tot <= 0.0) {
+        for (int k = 0; k < 16; k++) c[k] = -1.0 + 2.0 * k / 15.0;
+    } else { // start at the 16 quantile midpoints, then Lloyd iterations (exact on 255 distinct values)
+        double cum = 0.0; int k = 0;
+        for (int j = 0; j < 256 && k < 16; j++) {
+            cum += w[j];
+            while (k < 16 && cum >= tot * (k + 0.5) / 16.0) c[k++] = x[j];
+        }
+        for (; k < 16; k++) c[k] = x[255];
+        for (int it = 0; it < 100; it++) {
+            for (int k2 = 1; k2 < 16; k2++) if (c[k2] <= c[k2 - 1]) c[k2] = c[k2 - 1] + 1.0 / 127.0;
+            double sw[16] = {0}, sx[16] = {0};
+            for (int j = 0; j < 256; j++) {
+                if (w[j] == 0.0) continue;
+                int b = 0; double bd = fabs(x[j] - c[0]);
+                for (int k2 = 1; k2 < 16; k2++) { double d = fabs(x[j] - c[k2]); if (d < bd) { bd = d; b = k2; } }
+                sw[b] += w[j]; sx[b] += w[j] * x[j];
+            }
+            double moved = 0.0;
+            for (int k2 = 0; k2 < 16; k2++) if (sw[k2] > 0.0) { double nc = sx[k2] / sw[k2]; moved += fabs(nc - c[k2]); c[k2] = nc; }
+            if (moved < 1e-9) break;
+        }
+        for (int k2 = 1; k2 < 16; k2++) if (c[k2] <= c[k2 - 1]) c[k2] = c[k2 - 1] + 1.0 / 127.0;
+    }
+    for (int k = 0; k < 16; k++) pal[k] = (float)c[k];
+    for (int j = 0; j < 256; j++) {
+        float xv = (float)(j - 128) / 127.0f;
+        int b = 0; float bd = fabsf(xv - pal[0]);
+        for (int k = 1; k < 16; k++) { float d = fabsf(xv - pal[k]); if (d < bd) { bd = d; b = k; } }
+        lut[j] = (uint8_t)b;
+    }
+}
+
+// Re-fit every expert tensor's palette from its INT8 master and re-encode all GPU codes. Runs at start-up,
+// after a load and every --sq-refit optimizer steps (step boundary only: masters must be fully written back).
+static void sq_refresh_all(void) {
+    if (!G.use_sq) return;
+    opt_drain();
+    CUDA_CHECK(cudaDeviceSynchronize());
+    int nt = G.sq_ntens;
+    unsigned int* d_hist;
+    CUDA_CHECK(cudaMalloc(&d_hist, (size_t)nt * 256 * sizeof(unsigned int)));
+    CUDA_CHECK(cudaMemset(d_hist, 0, (size_t)nt * 256 * sizeof(unsigned int)));
+    for (int t = 0; t < nt; t++) {
+        const SqTensor& q = g_sq_tens[t];
+        CUDA_CHECK(cudaMemcpyAsync(G.opt_w_i8_dev, G.params_i8 + (q.off - G.trunk_params), q.cnt, cudaMemcpyHostToDevice, 0));
+        sq_hist_kernel<<<256, 256>>>(G.opt_w_i8_dev, q.cnt, d_hist + (size_t)t * 256);
+    }
+    std::vector<unsigned int> h((size_t)nt * 256);
+    CUDA_CHECK(cudaMemcpy(h.data(), d_hist, h.size() * sizeof(unsigned int), cudaMemcpyDeviceToHost));
+    cudaFree(d_hist);
+    std::vector<float> pal((size_t)nt * 16);
+    std::vector<uint8_t> lut((size_t)nt * 256);
+    for (int t = 0; t < nt; t++) {
+        unsigned long long hh[256];
+        for (int j = 0; j < 256; j++) hh[j] = h[(size_t)t * 256 + j];
+        sq_fit_palette(hh, pal.data() + (size_t)t * 16, lut.data() + (size_t)t * 256);
+    }
+    CUDA_CHECK(cudaMemcpy(G.sq_pal, pal.data(), pal.size() * sizeof(float), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(G.sq_lut, lut.data(), lut.size(), cudaMemcpyHostToDevice));
+    for (int t = 0; t < nt; t++) {
+        const SqTensor& q = g_sq_tens[t];
+        size_t rel = q.off - G.trunk_params;
+        CUDA_CHECK(cudaMemcpyAsync(G.opt_w_i8_dev, G.params_i8 + rel, q.cnt, cudaMemcpyHostToDevice, 0));
+        sq_encode_kernel<<<(unsigned int)((q.cnt / 2 + 256) / 256), 256>>>(G.opt_w_i8_dev, G.sq_lut + (size_t)t * 256, G.sq_codes + rel / 2, q.cnt);
+    }
+    CUDA_CHECK(cudaDeviceSynchronize());
+}
+
+// ---------------------------------------------------------------------------
 // Extern "C" Rust FFI Exports
 // ---------------------------------------------------------------------------
 #define REG_W(off_var, blk_var, cnt_expr) do { \
@@ -1629,7 +1797,11 @@ EXPORT void cosmic_gpu_free(void) {
     if (G.sl_cbuf)  { cudaFree(G.sl_cbuf);  G.sl_cbuf = NULL; }
     if (G.sl_r_bf16){ cudaFree(G.sl_r_bf16);G.sl_r_bf16 = NULL; }
     if (G.params_bf16) { cudaFree(G.params_bf16); G.params_bf16 = NULL; }
-    if (G.params_i8) { cudaFree(G.params_i8); G.params_i8 = NULL; }
+    if (G.params_i8) { if (G.use_sq) cudaFreeHost(G.params_i8); else cudaFree(G.params_i8); G.params_i8 = NULL; }
+    if (G.sq_codes) { cudaFree(G.sq_codes); G.sq_codes = NULL; }
+    if (G.sq_pal) { cudaFree(G.sq_pal); G.sq_pal = NULL; }
+    if (G.sq_lut) { cudaFree(G.sq_lut); G.sq_lut = NULL; }
+    if (G.opt_w_i8_dev) { cudaFree(G.opt_w_i8_dev); G.opt_w_i8_dev = NULL; }
     if (G.w_scale) { cudaFree(G.w_scale); G.w_scale = NULL; }
     if (G.w_stage_bf16) { cudaFree(G.w_stage_bf16); G.w_stage_bf16 = NULL; }
     if (G.w_stage2_bf16) { cudaFree(G.w_stage2_bf16); G.w_stage2_bf16 = NULL; }
@@ -1700,6 +1872,11 @@ EXPORT uint64_t cosmic_gpu_init(
     int SM = G.SLOTS_M, SS = G.SLOTS_S, SP = G.SLOTS_P;
     G.use_int8_w = use_int8_w ? 1 : 0;
     G.use_pinned_opt = use_pinned_opt ? 1 : 0;
+    G.use_sq = g_sq;
+    if (G.use_sq && (!G.use_int8_w || !G.use_pinned_opt)) {
+        fprintf(stderr, "[FATAL] --sq needs --int8-weights and --pinned-opt (the 4b preset has both)\n"); exit(1);
+    }
+    if (G.use_sq && (D % VOPT_BLK || F % VOPT_BLK)) { fprintf(stderr, "[FATAL] --sq needs D and F to be multiples of 64\n"); exit(1); }
     int N = B * T;
     CUBLAS_CHECK(cublasCreate(&G.cublas));
     CUBLAS_CHECK(cublasSetMathMode(G.cublas, CUBLAS_DEFAULT_MATH));
@@ -1744,11 +1921,25 @@ EXPORT uint64_t cosmic_gpu_init(
     G.max_w_elems = max_w;
     G.max_w_blks = (max_w + VOPT_BLK - 1) / VOPT_BLK;
     G.grad_scratch_elems = max_w;
+    g_sq_tens.clear();
+    for (int l = 0; l < L; l++)
+        for (int e = 0; e < E; e++) {
+            g_sq_tens.push_back({G.off_ffn_gu[l][e],   G.blk_ffn_gu[l][e],   (size_t)D * (2 * F)});
+            g_sq_tens.push_back({G.off_ffn_down[l][e], G.blk_ffn_down[l][e], (size_t)F * D});
+        }
+    G.sq_ntens = (int)g_sq_tens.size();
 
     // 1. Allocate Weights: Hybrid BF16 Trunk + Block-64 INT8-SR Experts (1.03 B/p on ~96% of 4B!)
     if (G.use_int8_w) {
         CUDA_CHECK(cudaMalloc(&G.params_bf16,   G.trunk_params * sizeof(__nv_bfloat16)));
-        CUDA_CHECK(cudaMalloc(&G.params_i8,     G.expert_params * sizeof(int8_t)));
+        if (G.use_sq) { // masters in pinned RAM, 4-bit codes + palettes on the GPU
+            CUDA_CHECK(cudaMallocHost(&G.params_i8, G.expert_params * sizeof(int8_t)));
+            CUDA_CHECK(cudaMalloc(&G.sq_codes, G.expert_params / 2 + 1));
+            CUDA_CHECK(cudaMalloc(&G.sq_pal,   (size_t)G.sq_ntens * 16 * sizeof(float)));
+            CUDA_CHECK(cudaMalloc(&G.sq_lut,   (size_t)G.sq_ntens * 256));
+        } else {
+            CUDA_CHECK(cudaMalloc(&G.params_i8, G.expert_params * sizeof(int8_t)));
+        }
         CUDA_CHECK(cudaMalloc(&G.w_scale,       G.expert_blocks * sizeof(__half)));
         CUDA_CHECK(cudaMalloc(&G.w_stage_bf16,  max_w * sizeof(__nv_bfloat16)));
     } else {
@@ -1764,6 +1955,7 @@ EXPORT uint64_t cosmic_gpu_init(
         memset(G.m_scale, 0, b_off * sizeof(__half));
         memset(G.v_rms,   0, b_off * sizeof(__half));
         CUDA_CHECK(cudaMalloc(&G.opt_m_i8_dev,    G.max_w_blks * VOPT_BLK * sizeof(int8_t)));
+        if (G.use_sq) CUDA_CHECK(cudaMalloc(&G.opt_w_i8_dev, G.max_w_blks * VOPT_BLK * sizeof(int8_t)));
         CUDA_CHECK(cudaStreamCreateWithFlags(&G.s_h2d, cudaStreamNonBlocking));
         CUDA_CHECK(cudaStreamCreateWithFlags(&G.s_d2h, cudaStreamNonBlocking));
         for (int k = 0; k < 2; k++) {
@@ -1799,8 +1991,10 @@ EXPORT uint64_t cosmic_gpu_init(
         if (G.use_int8_w && off >= G.trunk_params) {
             CUDA_CHECK(cudaMemcpy(G.w_stage_bf16, hc, cnt * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
             size_t nblk = (cnt + VOPT_BLK - 1) / VOPT_BLK;
+            int8_t* dst = G.use_sq ? G.opt_w_i8_dev : G.params_i8 + (off - G.trunk_params);
             quantize_bf16_to_block64_i8_kernel<<<(unsigned int)nblk, VOPT_BLK>>>(
-                G.w_stage_bf16, G.params_i8 + (off - G.trunk_params), G.w_scale + (blk - G.trunk_blocks), cnt);
+                G.w_stage_bf16, dst, G.w_scale + (blk - G.trunk_blocks), cnt);
+            if (G.use_sq) CUDA_CHECK(cudaMemcpy(G.params_i8 + (off - G.trunk_params), dst, cnt, cudaMemcpyDeviceToHost));
         } else {
             CUDA_CHECK(cudaMemcpy(G.params_bf16 + off, hc, cnt * sizeof(__nv_bfloat16), cudaMemcpyHostToDevice));
         }
@@ -1829,6 +2023,12 @@ EXPORT uint64_t cosmic_gpu_init(
     init_tensor(G.off_ln_f_w,  G.blk_ln_f_w,  (size_t)D,     1, 1.0f);
     init_tensor(G.off_lm_head, G.blk_lm_head, (size_t)D * V, 0, std_base);
     free(hc);
+    if (G.use_sq) {
+        sq_refresh_all();
+        printf("  [SQ] Space Quantization: experts on the GPU as 4-bit palette codes (%.1f MB codes + %.1f MB scales, %d palettes) | INT8 masters in pinned RAM (%.1f MB)\n",
+            (G.expert_params / 2) / 1048576.0, G.expert_blocks * 2 / 1048576.0, G.sq_ntens, G.expert_params / 1048576.0);
+        fflush(stdout);
+    }
 
     // 3. BF16 Layer Checkpoints
     size_t ckpt_elems = (size_t)(L + 1) * N * D;
@@ -2324,20 +2524,26 @@ EXPORT int cosmic_gpu_opt_overlap_selftest(long long* out_bytes_diff, int* out_c
         size_t wbytes = i8 ? cnt : cnt * 2, sbytes = i8 ? nblk * 2 : 0;
         void* wdev = i8 ? (void*)(G.params_i8 + (w_off - G.trunk_params)) : (void*)(G.params_bf16 + w_off);
         void* sdev = i8 ? (void*)(G.w_scale + (blk_off - G.trunk_blocks)) : NULL;
+        // SQ: the 4-bit GPU codes are part of the state too (stored after the scales)
+        void* cdev = (i8 && G.use_sq) ? (void*)(G.sq_codes + (w_off - G.trunk_params) / 2) : NULL;
+        size_t cbytes = cdev ? cnt / 2 : 0;
+        sbytes += cbytes;
         size_t mb = MB(cnt), hm = mb + nblk * 4; // host momentum bytes: m + m_scale + v_rms
         std::vector<char> w0(wbytes), s0(sbytes), m0(hm), wA(wbytes), sA(sbytes), mA(hm), wB(wbytes), sB(sbytes), mB(hm);
         auto grab = [&](std::vector<char>& w, std::vector<char>& sc, std::vector<char>& m) {
             CUDA_CHECK(cudaDeviceSynchronize());
-            CUDA_CHECK(cudaMemcpy(w.data(), wdev, wbytes, cudaMemcpyDeviceToHost));
-            if (sbytes) CUDA_CHECK(cudaMemcpy(sc.data(), sdev, sbytes, cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(w.data(), wdev, wbytes, cudaMemcpyDefault));
+            if (sbytes) CUDA_CHECK(cudaMemcpy(sc.data(), sdev, sbytes - cbytes, cudaMemcpyDeviceToHost));
+            if (cbytes) CUDA_CHECK(cudaMemcpy(sc.data() + (sbytes - cbytes), cdev, cbytes, cudaMemcpyDeviceToHost));
             memcpy(m.data(), G.m_i8 + MB(w_off), mb);
             memcpy(m.data() + mb, G.m_scale + blk_off, nblk * 2);
             memcpy(m.data() + mb + nblk * 2, G.v_rms + blk_off, nblk * 2);
         };
         auto put = [&](const std::vector<char>& w, const std::vector<char>& sc, const std::vector<char>& m) {
             CUDA_CHECK(cudaDeviceSynchronize());
-            CUDA_CHECK(cudaMemcpy(wdev, w.data(), wbytes, cudaMemcpyHostToDevice));
-            if (sbytes) CUDA_CHECK(cudaMemcpy(sdev, sc.data(), sbytes, cudaMemcpyHostToDevice));
+            CUDA_CHECK(cudaMemcpy(wdev, w.data(), wbytes, cudaMemcpyDefault));
+            if (sbytes) CUDA_CHECK(cudaMemcpy(sdev, sc.data(), sbytes - cbytes, cudaMemcpyHostToDevice));
+            if (cbytes) CUDA_CHECK(cudaMemcpy(cdev, sc.data() + (sbytes - cbytes), cbytes, cudaMemcpyHostToDevice));
             memcpy(G.m_i8 + MB(w_off), m.data(), mb);
             memcpy(G.m_scale + blk_off, m.data() + mb, nblk * 2);
             memcpy(G.v_rms + blk_off, m.data() + mb + nblk * 2, nblk * 2);
@@ -2608,6 +2814,7 @@ EXPORT float cosmic_gpu_train_micro_step(
     float h_loss = 0.0f;
     int hr = 0, hw = 0;
     opt_drain();
+    if (G.use_sq && is_last && g_sq_refit > 0 && G.step % g_sq_refit == 0) sq_refresh_all();
     CUDA_CHECK(cudaMemcpy(&h_loss, G.d_loss, sizeof(float), cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(&hr, G.d_recalls, sizeof(int), cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(&hw, G.d_wipes, sizeof(int), cudaMemcpyDeviceToHost));
@@ -2689,7 +2896,7 @@ static int stream_d2f(FILE* fp, const void* d_ptr, size_t total_bytes) {
     size_t left = total_bytes;
     while (left > 0) {
         size_t n = left < CHUNK ? left : CHUNK;
-        CUDA_CHECK(cudaMemcpy(buf, p, n, cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(buf, p, n, cudaMemcpyDefault)); // Default: SQ masters live in pinned RAM
         if (fwrite(buf, 1, n, fp) != n) { free(buf); return -2; }
         p += n; left -= n;
     }
@@ -2706,7 +2913,7 @@ static int stream_f2d(FILE* fp, void* d_ptr, size_t total_bytes) {
     while (left > 0) {
         size_t n = left < CHUNK ? left : CHUNK;
         if (fread(buf, 1, n, fp) != n) { free(buf); return -2; }
-        CUDA_CHECK(cudaMemcpy(p, buf, n, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(p, buf, n, cudaMemcpyDefault));
         p += n; left -= n;
     }
     free(buf);
@@ -2856,6 +3063,7 @@ EXPORT int cosmic_gpu_load_ckpt(const char* path) {
         rc |= stream_f2d(fp, G.v_rms,   G.num_blocks * sizeof(__half));
     }
     fclose(fp);
+    if (rc == 0) sq_refresh_all(); // SQ: palettes + codes from the loaded INT8 masters
     return rc == 0 ? G.step : rc;
 }
 
@@ -2875,6 +3083,139 @@ static inline uint16_t f32_to_bf16_bits(float f) {
     uint32_t u;
     memcpy(&u, &f, sizeof(float));
     return (uint16_t)((u + 0x7FFFu + ((u >> 16) & 1u)) >> 16);
+}
+
+// ---------------------------------------------------------------------------
+// Space Quantization (--sq) exports: switch, self-test, routing agreement
+// ---------------------------------------------------------------------------
+EXPORT void cosmic_gpu_set_sq(int on, int refit) { g_sq = on ? 1 : 0; if (refit >= 0) g_sq_refit = refit; } // before init
+
+// Self-test (SQ on only). (1) Palettes: sorted, inside [-1, 1], lookup table = nearest palette value.
+// (2) Dequant: GPU expert weights vs a CPU reference (palette[code] * scale -> BF16), must be bit-identical.
+// (3) Codes: every GPU code is the nearest palette value to its INT8 master, for start-up codes AND for codes
+//     written by one real optimizer update (the update is undone afterwards). (4) SQ vs master relative RMSE.
+EXPORT int cosmic_gpu_sq_selftest(long long* out_dq_bad, long long* out_code_bad, double* out_rel_rmse, int* out_moved) {
+    *out_dq_bad = 0; *out_code_bad = 0; *out_rel_rmse = 0.0; *out_moved = 0;
+    if (!G.use_sq) return 0;
+    opt_drain();
+    CUDA_CHECK(cudaDeviceSynchronize());
+    int nt = G.sq_ntens, fails = 0;
+    std::vector<float> pal((size_t)nt * 16);
+    std::vector<uint8_t> lut((size_t)nt * 256);
+    CUDA_CHECK(cudaMemcpy(pal.data(), G.sq_pal, pal.size() * sizeof(float), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(lut.data(), G.sq_lut, lut.size(), cudaMemcpyDeviceToHost));
+    auto nearest = [&](int t, float xv) {
+        const float* p = pal.data() + (size_t)t * 16;
+        int b = 0; float bd = fabsf(xv - p[0]);
+        for (int k = 1; k < 16; k++) { float d = fabsf(xv - p[k]); if (d < bd) { bd = d; b = k; } }
+        return b;
+    };
+    for (int t = 0; t < nt; t++) {
+        const float* p = pal.data() + (size_t)t * 16;
+        for (int k = 0; k < 16; k++) if (!(fabsf(p[k]) <= 1.02f) || (k && !(p[k] > p[k - 1]))) { fails++; break; }
+        for (int j = 1; j < 256; j++) if (lut[(size_t)t * 256 + j] != nearest(t, (float)(j - 128) / 127.0f)) { fails++; break; }
+    }
+    long long dq_bad = 0, code_bad = 0;
+    double se = 0.0, sw = 0.0;
+    auto check_tensor = [&](int t) {
+        const SqTensor& q = g_sq_tens[t];
+        size_t rel = q.off - G.trunk_params, nblk = q.cnt / VOPT_BLK;
+        std::vector<uint8_t> codes(q.cnt / 2);
+        std::vector<__half> sc(nblk);
+        std::vector<uint16_t> gw(q.cnt);
+        CUDA_CHECK(cudaMemcpy(codes.data(), G.sq_codes + rel / 2, codes.size(), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(sc.data(), G.w_scale + (q.blk - G.trunk_blocks), nblk * sizeof(__half), cudaMemcpyDeviceToHost));
+        const __nv_bfloat16* W = get_w_bf16(q.off, q.blk, q.cnt, G.w_stage_bf16);
+        CUDA_CHECK(cudaMemcpy(gw.data(), W, q.cnt * sizeof(uint16_t), cudaMemcpyDeviceToHost));
+        const int8_t* mst = G.params_i8 + rel;
+        const float* p = pal.data() + (size_t)t * 16;
+        for (size_t i = 0; i < q.cnt; i++) {
+            int c = (codes[i >> 1] >> ((i & 1) * 4)) & 15;
+            float s = __half2float(sc[i / VOPT_BLK]);
+            if (f32_to_bf16_bits(p[c] * s) != gw[i]) dq_bad++;
+            if (c != nearest(t, (float)mst[i] / 127.0f)) code_bad++;
+            double m = (double)mst[i] * s / 127.0, v = (double)p[c] * s;
+            se += (v - m) * (v - m); sw += m * m;
+        }
+    };
+    int pick[4] = {0, 1, nt - 2, nt - 1};
+    for (int k = 0; k < 4; k++) if (pick[k] >= 0 && (k == 0 || pick[k] > pick[k - 1])) check_tensor(pick[k]);
+
+    { // one real update of tensor 0 through the SQ optimizer path, check its new codes, then undo it
+        const SqTensor& q = g_sq_tens[0];
+        size_t rel = q.off - G.trunk_params, nblk = q.cnt / VOPT_BLK, mb = MB(q.cnt);
+        std::vector<int8_t> w0(q.cnt); std::vector<__half> s0(nblk); std::vector<uint8_t> c0(q.cnt / 2);
+        std::vector<int8_t> m0(mb); std::vector<__half> ms0(nblk), vr0(nblk);
+        memcpy(w0.data(), G.params_i8 + rel, q.cnt);
+        CUDA_CHECK(cudaMemcpy(s0.data(), G.w_scale + (q.blk - G.trunk_blocks), nblk * sizeof(__half), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(c0.data(), G.sq_codes + rel / 2, c0.size(), cudaMemcpyDeviceToHost));
+        memcpy(m0.data(), G.m_i8 + MB(q.off), mb);
+        memcpy(ms0.data(), G.m_scale + q.blk, nblk * sizeof(__half));
+        memcpy(vr0.data(), G.v_rms + q.blk, nblk * sizeof(__half));
+        fill_hash_grad_kernel<<<(unsigned)((q.cnt + 255) / 256), 256>>>(G.grad_scratch, q.cnt, 99u);
+        run_opt_step(q.off, q.blk, q.cnt, 1e-3f, 0.02f, 0.9f, 0.95f, 1.5f, 1.2f, 777u, 1, 1, 1.0f);
+        opt_drain();
+        CUDA_CHECK(cudaDeviceSynchronize());
+        long long moved = 0;
+        for (size_t i = 0; i < q.cnt; i++) moved += G.params_i8[rel + i] != w0[i];
+        *out_moved = (int)(moved > 2147483647LL ? 2147483647LL : moved);
+        if (moved == 0) fails++;
+        check_tensor(0);
+        memcpy(G.params_i8 + rel, w0.data(), q.cnt);
+        CUDA_CHECK(cudaMemcpy(G.w_scale + (q.blk - G.trunk_blocks), s0.data(), nblk * sizeof(__half), cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(G.sq_codes + rel / 2, c0.data(), c0.size(), cudaMemcpyHostToDevice));
+        memcpy(G.m_i8 + MB(q.off), m0.data(), mb);
+        memcpy(G.m_scale + q.blk, ms0.data(), nblk * sizeof(__half));
+        memcpy(G.v_rms + q.blk, vr0.data(), nblk * sizeof(__half));
+    }
+    double rel_rmse = sw > 0.0 ? sqrt(se / sw) : 0.0;
+    if (dq_bad || code_bad) fails++;
+    if (!(rel_rmse < 0.25)) fails++;
+    *out_dq_bad = dq_bad; *out_code_bad = code_bad; *out_rel_rmse = rel_rmse;
+    return fails;
+}
+
+// Routing agreement on one batch: top-k expert set of every (layer, token) with the SQ experts vs with the INT8
+// masters, each model running its own full forward. Tokens past the last scored target of a row (padding) are
+// skipped. Returns 0 (or -1 when SQ is off / dense).
+EXPORT int cosmic_gpu_sq_route_agreement(const uint16_t* h_idx, const uint16_t* h_tgt, long long* out_match, long long* out_total) {
+    *out_match = 0; *out_total = 0;
+    if (!G.use_sq || G.E <= 1) return -1;
+    opt_drain();
+    int B = G.B, T = G.T, N = B * T, K = G.TOP_K, L = G.L;
+    size_t n_cap = (size_t)L * N * K;
+    int* d_cap;
+    CUDA_CHECK(cudaMalloc(&d_cap, n_cap * sizeof(int)));
+    std::vector<int> a(n_cap), b(n_cap);
+    CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx, (size_t)N * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    g_route_cap = d_cap;
+    forward_pass(B, T, G.d_idx, 0, 0);
+    CUDA_CHECK(cudaMemcpy(a.data(), d_cap, n_cap * sizeof(int), cudaMemcpyDeviceToHost));
+    g_sq_master_fwd = 1;
+    forward_pass(B, T, G.d_idx, 0, 0);
+    g_sq_master_fwd = 0;
+    CUDA_CHECK(cudaMemcpy(b.data(), d_cap, n_cap * sizeof(int), cudaMemcpyDeviceToHost));
+    g_route_cap = NULL;
+    cudaFree(d_cap);
+    long long match = 0, total = 0;
+    for (int r = 0; r < B; r++) {
+        int last = -1;
+        for (int t = 0; t < T; t++) if (h_tgt[(size_t)r * T + t] != 0xFFFFu) last = t;
+        for (int l = 0; l < L; l++)
+            for (int t = 0; t <= last; t++) {
+                const int* pa = a.data() + ((size_t)l * N + (size_t)r * T + t) * K;
+                const int* pb = b.data() + ((size_t)l * N + (size_t)r * T + t) * K;
+                int same = 1;
+                for (int i = 0; i < K && same; i++) {
+                    int found = 0;
+                    for (int j = 0; j < K; j++) if (pa[i] == pb[j]) found = 1;
+                    same = found;
+                }
+                match += same; total++;
+            }
+    }
+    *out_match = match; *out_total = total;
+    return 0;
 }
 
 EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rmse, double* out_mb) {
@@ -2917,7 +3258,7 @@ EXPORT int cosmic_gpu_export_codebook(const char* path, int bits, double* out_rm
             size_t e_blk = e_off / VOPT_BLK;
             int8_t* h_i8 = (int8_t*)malloc(n * sizeof(int8_t));
             __half* h_sc = (__half*)malloc(n_blks * sizeof(__half));
-            CUDA_CHECK(cudaMemcpy(h_i8, G.params_i8 + e_off, n * sizeof(int8_t), cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(h_i8, G.params_i8 + e_off, n * sizeof(int8_t), cudaMemcpyDefault));
             CUDA_CHECK(cudaMemcpy(h_sc, G.w_scale + e_blk, n_blks * sizeof(__half), cudaMemcpyDeviceToHost));
             for (size_t b = 0; b < n_blks; b++) {
                 float s = __half2float(h_sc[b]) * (1.0f / 127.0f);
@@ -3070,7 +3411,7 @@ EXPORT int cosmic_gpu_load_codebook(const char* path) {
                     h_i8[b * VOPT_BLK + i] = (int8_t)fmaxf(-127.0f, fminf(127.0f, q));
                 }
             }
-            CUDA_CHECK(cudaMemcpy(G.params_i8 + e_off, h_i8, n * sizeof(int8_t), cudaMemcpyHostToDevice));
+            CUDA_CHECK(cudaMemcpy(G.params_i8 + e_off, h_i8, n * sizeof(int8_t), cudaMemcpyDefault));
             CUDA_CHECK(cudaMemcpy(G.w_scale + e_blk, h_sc, n_blks * sizeof(__half), cudaMemcpyHostToDevice));
             free(h_i8); free(h_sc);
         } else {
@@ -3080,6 +3421,7 @@ EXPORT int cosmic_gpu_load_codebook(const char* path) {
     }
     free(h_w); free(in_buf);
     fclose(fp);
+    sq_refresh_all();
     return 0;
 }
 

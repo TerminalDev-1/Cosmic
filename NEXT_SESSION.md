@@ -1,6 +1,6 @@
-# Next session — where things stand (written 2026-12-04, ~23:50 UK)
+# Next session — where things stand (updated 2026-12-05, after step 4)
 
-Branch: `cosmic-v2` (last commit `43a3c21`). Everything below is committed and pushed. gpupc is idle.
+Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 
 ## Throughput plan status (`COSMIC_V2.md`, "Throughput plan")
 
@@ -12,35 +12,22 @@ Branch: `cosmic-v2` (last commit `43a3c21`). Everything below is committed and p
 | 2 | Optimizer overlap | done (default) | 4B +11%, bit-identical |
 | 2b | 4-bit momentum (`--opt4`) | done (opt-in flag) | 4B +19%, pinned RAM 4.19 -> 2.22 GB; 50M val +3% |
 | 3 | MoE host syncs | done (default) | exact, no speedup (syncs were not the idle source) |
-| 4 | **Space Quantization (SQ)** | **next** | not started |
+| 4 | Space Quantization (`--sq`) | done (opt-in flag) | 4B VRAM 5.78 -> 3.94 GB, val +1%, tok/s -11%; routing gate fails |
 
 Best 4B training flags today: `--aligned --pack --opt4 --batch 2 --seq 1024 --accum 4` (overlap and async MoE are on
 by default). VRAM 5.78 GB, same as before the plan.
 
-## Next: Space Quantization (step 4)
+## Step 4 Space Quantization: done (2026-12-05, `--sq`, opt-in)
 
-Design is in `COSMIC_V2.md` ("Space Quantization (SQ)"). In short:
-- Expert weights live on the GPU as 4-bit Cosmic Compression palettes (Block-64, learned 16-value palettes), trained
-  in, not applied after training. That halves expert weight VRAM vs INT8.
-- Full-precision master weights move to pinned RAM and stream through the existing overlap pipeline (step 2) during
-  the optimizer update; re-quantize to the palette after each update.
-- Router and BF16 trunk stay as they are.
-- Gate: routing agreement >= 99% between the SQ model and its full-precision master on the same inputs.
+Full write-up in `COSMIC_V2.md` ("Step 4 result"), logs in `bench/sq_v1/`, script `run_sq_ab.bat`.
+- 4B VRAM `5.78 -> 3.94 GB`, val within 1% of INT8 after 10 min, real tok/s `-11%` (masters over PCIe).
+- Routing-agreement gate (>= 99%) fails (4B `~80%`) although the loss holds. Open decision for Talmeez: drop or
+  relax that gate, or try to raise agreement (e.g. finer palettes / block-32 scales, at some VRAM cost).
+- Before making `--sq` default: one longer run (a 25-30 min stage) and the Three.js / drill benchmarks.
+- Possible follow-ups: hide the master PCIe traffic (only upload masters of experts that got tokens this step), and
+  size a ~6B MoE into the freed ~1.8 GB.
 
-To do, in order (estimate ~1–1.5 h total: steps 0b–3 took ~17–40 min each by commit times; ~25–35 min of
-that is fixed gpupc build + equal-time A/B run time, debug rounds are the main risk):
-1. Write the implementation spec: kernels (palette dequant in the GEMM path, re-quantize after update), pinned-RAM
-   layout and size for masters, VRAM math for 4B and ~6B, checkpoint format.
-2. Build it behind a flag (e.g. `--sq`), with start-up self-tests (dequant vs CPU reference, re-quantize round
-   trip, overlap exactness).
-3. A/B: 50M from scratch and 4B, INT8 experts vs SQ, equal time; report VRAM, pinned RAM, real tok/s, val BPC
-   (256 fixed examples), routing agreement.
-4. Update `COSMIC_V2.md`, `AGENTS.md`, this file; commit and push.
-
-Rules that apply: same or lower VRAM; sessions of a few hours; v0.7 4B is paused, so 4B runs are tests only (no
-checkpoint kept); 4B resume tests need a sane `--lr` (default 4B peak `1.73e-4` knocks the `200m` checkpoint up).
-
-## Later (after SQ)
+## Later
 - Cosmic Attention slot kernel: speed and needle recall fix, then re-run the Phase 0 A/B (including M = 128).
 - Attention Storage Bus (`attention_storage.rs`).
 - Remaining 4B idle (~6.5%): the end-of-micro-step optimizer drain (~38 ms) is the largest single wait.
