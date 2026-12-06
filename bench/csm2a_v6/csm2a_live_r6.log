@@ -1,0 +1,118 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.58s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-2351.ccosmic @ step=2907
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: Hi! I'm CSM2A-1.5B. Talmeez Ahmad built me from scratch in pure Rust and CUDA, with no PyTorch. I'm the first model on the CSM2A architecture.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: I was built by Talmeez Ahmad, from the architecture to the training engine to the data I learned from.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: Once upon a time, there was a little girl named Sue. Sue loved to play with her toys and eat yummy food. She had a big smile and a small toy car that could be used to wash the coat.
+One day, Sue saw a big toy in the corner of the room. It was a big cake! Sue was very happy and said, "Wow! You are so smart!" Sue smiled and said, "Yes, please!"
+They played with the toy all day long. They had so much fun together. They laughed and had a great time. Sue learned that sharing and others is good to share and be nice to each other.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 3>>>
+User: Tell me a short story.
+Assistant: Once upon a time, there was a little girl named Amy. Amy loved to play outside in the sun. One day, she saw a big box in the corner of the box. She was so excited to see what was inside.
+The box opened the box and saw a big box inside. She opened it and saw a small box inside. It was a box with a box inside. The box opened box and opened it. Inside the box, there was a box of toys inside. box opened the box box opened. Inside box opened, opened box openbox. boxopenopopboxopboxopboxopopopopopopopopopopopboxopopopboxopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopopop
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 4>>>
+User: Why is the sky blue during the day?
+Assistant: <think>
+Requirements: Points cloud, 300 points, color white -> 0xffffff, size 0.03, spread 30 x 8 x 30 (y from 0 up).
+Build a Float32Array of xyz positions, wrap it in a BufferGeometry 'position' attribute, render with PointsMaterial.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addDust(scene) {
+  const count = 300;
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 30;
+    positions[i * 3 + 1] = Math.random() * 8;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 30;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const material = new THREE.PointsMaterial({ color: 0xffffff, size: 0.03, transparent: true, opacity: 0.85 });
+  const points =
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: ```python
+def isPalindrome(s):
+    num = len(s)
+    for i in range(0, n+1):
+        s = s[i]
+        if n % 2 == 0:
+             return False
+    return True
+```
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 6>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: def sum_array(arr):
+    total = 0
+    for num in arr:
+        total += num
+    return total
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 7>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Start <think>
+A with a apples.
+After receiving 14 apples 14 are apples.
+After receiving 14 more: 17 + 14 = 33.
+</think>
+Maya has 3 apples.
+
+<<<COSMIC_END>>>
+
+<<<COSMIC_SAMPLE 8>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: spheres (SphereGeometry(0.4, 32, 16), radius 0.4), base color red -> 0xdc2626, click color gray -> 0x6b7280.
+Each mesh gets its OWN material so recoloring one does not recolor all of them.
+Picking: on 'pointerdown' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.
+The function needs camera and renderer, so it takes (scene, camera, renderer).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addClickableSpheres(scene, camera, renderer) {
+  const geometry = new THREE.SphereGeometry(0.4, 32, 16);
+  const balls = [];
+  for (let i = 0; i < 5; i++) {
+    const ball = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.25, metalness: 0.3 }));
+    ball.position.set((i - 2) * 1.1, 0.4, 0);
+  
+<<<COSMIC_END>>>

@@ -1,0 +1,43 @@
+BPE Corpus: ..\data\csm2a_v6_train.txt | train=12.44M toks (1.91 chars/tok) | val=0.77M toks | vocab=6144 | prep=0.21s
+  [ATTR] self-test [PASS] (flagged grads = 4.00 x plain, loss unchanged; max err 0.00e0)
+  [ATTR] --attr-weight 4.00: 333652 of 10651588 answer tokens flagged (3.13%); first: ["16", "o", "ctahedr", "on", "OctahedronGeometry(", "b", "ro", "w", "n", " 0x", "9", "24", "00", "e", "MeshStandardMaterial", "boun", "ce", "java", "scrip", "t", "MeshStandard", "Mat", "er", "i"]
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.91 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=4, LR=2.5e-5->2.5e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=4x2048x4 (32768 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 3924.5 MB (3.83 GB)
+  [RESUMED] Loaded checkpoint CSM2A-1.5B-2026-12-05-2224.ccosmic @ step=2516
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== 0. knowledge.rs Kernel Self-Test (CUDA vs CPU reference) ===
+  [PASS] INDUCTION (fixed)  | recalls=7995 | max fwd err=1.95e-3 | max bwd err=2.38e-7 | failed checks=0
+  [PASS] LEGACY (pre-fix)   | recalls=8000 | max fwd err=1.95e-3 | max bwd err=1.19e-7 | failed checks=0
+  [PASS] PACKING RESETS     | packed row vs one example per row: max err=1.55e-8 | without resets=5.20e0 (leak visible) | WIPEs=3 | failed checks=0
+  [PASS] 4-BIT MOMENTUM     | unbiased rounding (16,384 values x 4,096 seeds): max |z| = 3.89, RMS z = 1.011 (unbiased: < 6, ~1) | level + checkpoint round trips | failed checks=0
+  [PASS] OPTIMIZER OVERLAP  | serial vs overlapped update: 0 differing bytes (largest tensor in 2 chunks) | failed checks=0
+  [PASS] COSMIC QUANTIZATION | dequant vs CPU reference: 0 mismatches | codes vs nearest palette value (start-up + after a real update moving 2148721 masters): 0 mismatches | CQ vs INT8 master rel RMSE=0.0875 | failed checks=0
+
+=== 1. Strict Causality QA (Rust -> CUDA FFI) ===
+  [QA PASS] Cosmic v0.7 [1.5b | Sparse MoE 14E/Top-2] GPU: past_diff=0.00e0, future_diff=14.6627
+
+=== 2. 1800s Live Training Sprint [1.5B | Sparse MoE 14E/Top-2] (offset=0.0m -> total=30.0m) ===
+  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss (24188 train / 1096 val examples)
+  [PACKING] several examples per training row, every state reset at each example start (evals stay one example per row)
+  [EVAL] initial / final / 4-bit evals score 256 fixed val examples; running evals score the first 48 of them
+  [LR] WSD: warmup 5%, peak until 40%, cosine decay over the last 60% of the run
+  [t=0.00m] initial val_BPT = 0.5609 | equiv val_BPC = 0.2940
+  [CQ] routing agreement vs INT8 masters (diagnostic): 80.28% (425984 / 530592 layer-token top-2 sets, 16 batches)
+  [Cosmic v0.7 1.5b] t= 0.56m | step=2524 | lr=8.13e-6 |   7834 tok/s (  14943 chars/s!) | real 7435 tok/s (94.9% of rows) | tr_BPC=0.2402 | val_BPC=0.2193 | recalls=2356K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 1.02m | step=2530 | lr=1.59e-5 |   7478 tok/s (  14265 chars/s!) | real 7136 tok/s (95.4% of rows) | tr_BPC=0.1988 | val_BPC=0.1393 | recalls=4121K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 1.56m | step=2537 | lr=2.48e-5 |   7363 tok/s (  14045 chars/s!) | real 7030 tok/s (95.5% of rows) | tr_BPC=0.3278 | val_BPC=0.1101 | recalls=6174K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 2.02m | step=2543 | lr=2.50e-5 |   7288 tok/s (  13902 chars/s!) | real 6950 tok/s (95.4% of rows) | tr_BPC=0.1909 | val_BPC=0.1048 | recalls=7945K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 2.56m | step=2550 | lr=2.50e-5 |   7257 tok/s (  13844 chars/s!) | real 6930 tok/s (95.5% of rows) | tr_BPC=0.2330 | val_BPC=0.1028 | recalls=9990K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 3.02m | step=2556 | lr=2.50e-5 |   7225 tok/s (  13782 chars/s!) | real 6904 tok/s (95.6% of rows) | tr_BPC=0.1299 | val_BPC=0.1014 | recalls=11762K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 3.56m | step=2563 | lr=2.50e-5 |   7213 tok/s (  13759 chars/s!) | real 6882 tok/s (95.4% of rows) | tr_BPC=0.2523 | val_BPC=0.1017 | recalls=13822K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 4.02m | step=2569 | lr=2.50e-5 |   7193 tok/s (  13721 chars/s!) | real 6866 tok/s (95.4% of rows) | tr_BPC=0.1336 | val_BPC=0.1014 | recalls=15585K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 4.56m | step=2576 | lr=2.50e-5 |   7186 tok/s (  13708 chars/s!) | real 6863 tok/s (95.5% of rows) | tr_BPC=0.2809 | val_BPC=0.1014 | recalls=17641K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 5.03m | step=2582 | lr=2.50e-5 |   7172 tok/s (  13682 chars/s!) | real 6848 tok/s (95.5% of rows) | tr_BPC=0.2581 | val_BPC=0.1017 | recalls=19409K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 5.56m | step=2589 | lr=2.50e-5 |   7169 tok/s (  13676 chars/s!) | real 6845 tok/s (95.5% of rows) | tr_BPC=0.1766 | val_BPC=0.1017 | recalls=21477K | WIPEs=0

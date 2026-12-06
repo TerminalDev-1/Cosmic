@@ -1,4 +1,4 @@
-# Next session — where things stand (updated 2026-12-05, after CSM2A-1.5B run 5)
+# Next session — where things stand (updated 2026-12-06, after CSM2A-1.5B run 6)
 
 Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 
@@ -13,14 +13,19 @@ Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
   0.6 --eval-running 48` (new flags; peak only for the first 40%).
 - **Checkpoints:** save only every 20–25 min (Talmeez): each 3.2 GB save + 4-bit export stalls training ~2.5 min. If a
   run has to be split, resume with `--offset-min M` so the WSD schedule continues.
-- **Open problems (measured, `bench/csm2a_v5/`):** fast bench pass `2/10` (code `8/10`, runs `5/10`); rare kinds now
+- **Run 6 (`CSM2A-1.5B-2026-12-05-2351`, `bench/csm2a_v6/`) regressed:** fast bench pass `0/10` (code `7/10`, runs `3/10`);
+  the unlit outline lines (`EdgesGeometry`, STYLE "shaded") became a repetition loop and broke run 5's two passes. Wins to
+  keep: HTML pages draw the asked colour (first time) and look shaded; metal no longer black; shuffle +629%; no val creep
+  at the 2.5e-5 peak with `--decay-frac 0.6`. `2224` stays the resume target until Talmeez picks. Likely next: regenerate
+  `csm2a_v6` without the outlines (keep metalness 0.6, highlights, rim light) and redo run 6 from `2224`.
+- **Open problems (measured, `bench/csm2a_v5/`, run 5):** fast bench pass `2/10` (code `8/10`, runs `5/10`); rare kinds now
   phrased many ways but still grab the wrong template (tree -> WASD capsule, particles -> cube tower); voxel terrain is
   right but cut off by the 700-token bench cap; HTML pages plan the asked colour in `<think>` and write another in the
   code (plan -> code copy); English loops, stories ignore names, Python `1/2`. Drill shuffle gap keeps growing (+54% ->
   +145% -> +214% -> +385% -> +663% -> +724%). Spike detector flags batch-mix noise on mixed corpora (re-tune on
   `bench/csm2a_v4/stepstats_s4.csv`; parked by Talmeez).
 - **Spike checks:** `python tools/step_stats_view.py <csv>` (fixed detector; `--selftest` on the CSVs in `bench/`).
-- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904/2014/2130/2224` (+`_cb4`), milestone `csm2a_1p5b_s4_20m` (+`_cb4`, ask before deleting), v0.7 `200m`, v0.6 `190m` (+`_cb4`). The
+- **gpupc files:** `CSM2A-1.5B-2026-12-05-1623/1821/1904/2014/2130/2224/2351` (+`_cb4`), milestone `csm2a_1p5b_s4_20m` (+`_cb4`, ask before deleting), v0.7 `200m`, v0.6 `190m` (+`_cb4`). The
   in-between milestones were deleted (Talmeez, 18.94 GB): they are no longer uploaded to Hugging Face.
 
 ## Throughput plan status (`COSMIC_V2.md`, "Throughput plan")
