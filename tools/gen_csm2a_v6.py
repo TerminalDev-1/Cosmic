@@ -8,7 +8,7 @@ Built from what CSM2A-1.5B-2026-12-05-2224 (run 5) got wrong on the held-out fas
     the object description decides the answer's template;
   * plain, flat-looking scenes (Talmeez wants shaded Three.js) -> threejs_synth.STYLE = "shaded": metallic surfaces
     no longer render black (metalness 0.6 keeps the colour without an environment map), lit materials tuned for clear
-    highlights, unlit faceted shapes get dark EdgesGeometry outlines, every mesh casts shadows, every full module /
+    highlights, every mesh casts shadows (the EdgesGeometry outlines of the first attempt are off: they looped), every full module /
     HTML page gets soft shadows, a hemisphere fill, a cool rim light and ACES filmic tone mapping (the first run 6
     attempt used "polished" and was stopped at 5.5 min, no checkpoint);
   * plus everything from csm2a_v5 (rare kinds with many phrasings, module + HTML page format pairs, animation-heavy

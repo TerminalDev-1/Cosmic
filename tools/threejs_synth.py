@@ -336,7 +336,7 @@ def group_code(rng, g):
     setup, update = [], []
     cast = g["cast"]
     percolor = anim == "colorcycle"
-    edges = STYLE == "shaded" and g["mat"] == "unlit" and sh["key"] in EDGE_SHAPES
+    edges = STYLE == "shaded" and OUTLINES and g["mat"] == "unlit" and sh["key"] in EDGE_SHAPES
     edge_col = "0x1e293b" if percolor else dark_hex(color)
     if lay == "single":
         setup += [f"const {v} = new THREE.Mesh(", f"  new THREE.{sh['ctor']},", f"  new THREE.{mcode}", ");"]
@@ -561,6 +561,10 @@ FRAME_OVERRIDE = None
 # still unlit, but every face edge reads), and full modules add a cool rim light from behind. Material types never
 # change, so every harness and benchmark check is the same.
 POLISHED_STYLES = ("polished", "shaded")
+# Dark EdgesGeometry outlines on unlit faceted shapes. OFF: run 6 (2351) trained with them (~300 near-identical examples)
+# and the pattern became a repetition loop ("const edgeGeometry" repeated until "EdgEdgEdg"), crashing both of run 5's
+# benchmark passes. Kept only so run 6's corpus can be reproduced.
+OUTLINES = False
 EDGE_SHAPES = ("cube", "box", "cylinder", "cone", "pyramid", "octa", "ico", "dodeca", "tetra")
 
 
