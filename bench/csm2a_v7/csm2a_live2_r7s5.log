@@ -1,0 +1,245 @@
+BPE Corpus: ..\data\csm2a_v2_train.txt | train=12.65M toks (1.89 chars/tok) | val=0.84M toks | vocab=6144 | prep=0.22s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.89 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x2560x1 (2560 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2680.5 MB (2.62 GB)
+  [RESUMED] Loaded checkpoint ..\cosmic\csm2a_1p5b_r7s5.ccosmic @ step=4399
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+  [ENGINE] prompt 0: prefill 77 tokens 0.21s, generated 1680 tokens in 3.79s (443.2 tok/s)
+
+<<<COSMIC_SAMPLE 0>>>
+User: Write a complete HTML page with Three.js that renders two orange glossy cones side by side bobbing up and down, with soft shadows.
+Assistant: <think>
+Requirements:  x cone -> ConeGeometry(0.5, 1, 32), half-height 0.5; color orange -> 0xf97316; material glossy -> MeshPhongMaterial.
+Layout: row of 4 along x, spacing 1.6. Animation: bob: y = 1.3 + sin(t * 1.7) * 0.43.
+Floor: bob center y = 0.5 + 0.43 + 0.29 = 1.3, so the low point 0.82 stays above the half-height.
+Look: low roughness for clear highlights and castShadow on.
+Scene: background 0x111827; lights AmbientLight + DirectionalLight + HemisphereLight fill + cool rim light from behind; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: shadowMap.enabled + light.castShadow + mesh.castShadow + floor.receiveShadow.
+Look: ACES filmic tone mapping, soft shadows and a hemisphere fill so the scene is shaded, not flat.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three.js Scene</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xbfdbfe);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 4, 8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+    sun.position.set(-4, 9, 5);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.6));
+    const rim = new THREE.DirectionalLight(0x93c5fd, 0.8);
+    rim.position.set(-5, 4, -6);
+    scene.add(rim);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x3f3f46 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const geometry = new THREE.ConeGeometry(0.5, 1, 32);
+    const material = new THREE.MeshPhongMaterial({ color: 0xf97316, shininess: 100 });
+    const cones = [];
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(geometry, material);
+      cone.position.set((i - 1) * 1.6, 1.1, 0);
+      cone.castShadow = true;
+      scene.add(cone);
+      cones.push(cone);
+    }
+
+    renderer.setAnimationLoop((ms) => {
+      const t = ms / 1000;
+      cones.forEach((cone, i) => {
+        cone.position.y = 1.1 + Math.sin(t * 3.2 + i * 0.6) * 0.54;
+      });
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 1: prefill 71 tokens 0.16s, generated 1587 tokens in 3.58s (443.0 tok/s)
+
+<<<COSMIC_SAMPLE 1>>>
+User: Create a single index.html that uses Three.js to display a purple torus spinning slowly, with responsive window resizing.
+Assistant: <think>
+Requirements: x torus -> TorusGeometry(0.7, 0.25, 16, 64) standing upright, half-height 0.95; color purple -> 0xa855f7; material MeshStandardMaterial.
+Layout: single mesh at the origin. Animation: spin on y at 1.3 rad/s.
+Floor: resting on the floor: y = half-height 0.95.
+Look: low roughness for clear highlights and castShadow on.
+Scene: background 0x0f172a; lights AmbientLight + DirectionalLight + HemisphereLight fill + cool rim light from behind; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: shadowMap.enabled + light.castShadow + mesh.castShadow + floor.receiveShadow, resize: update camera.aspect, updateProjectionMatrix, renderer.setSize.
+Look: ACES filmic tone mapping, soft shadows and a hemisphere fill so the scene is shaded, not flat.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three.js Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f172a);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 4, 8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+    sun.position.set(-4, 9, 5);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.6));
+    const rim = new THREE.DirectionalLight(0x93c5fd, 0.8);
+    rim.position.set(-5, 4, -6);
+    scene.add(rim);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x9ca3af })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.7, 0.25, 16, 64),
+      new THREE.MeshStandardMaterial({ color: 0xa855f7, roughness: 0.25, metalness: 0.2 })
+    );
+    ring.position.y = 0.95;
+    ring.castShadow = true;
+    scene.add(ring);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    renderer.setAnimationLoop((ms) => {
+      const t = ms / 1000;
+      ring.rotation.y = t * 1.1;
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 2: prefill 41 tokens 0.09s, generated 80 tokens in 0.18s (448.2 tok/s)
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a Python function that returns the second largest number in a list.
+Assistant: ```python
+def second_largest(list):
+    largest = lambda num: num[:num]
+    return largest
+
+print(second_largest([10, 5, 8, 10, 12]))
+```
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 3: prefill 40 tokens 0.09s, generated 105 tokens in 0.24s (445.5 tok/s)
+
+<<<COSMIC_SAMPLE 3>>>
+User: Write a Python program that counts how many vowels are in a string.
+Assistant: <think>
+Check each lowercase character against the set `'aeiou'` and sum the matches.
+</think>
+```python
+def count_vowels(text: str) -> int:
+    return sum(1 for ch in text.lower() if ch in 'aeiou')
+```
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 4: prefill 76 tokens 0.17s, generated 362 tokens in 0.81s (447.8 tok/s)
+
+<<<COSMIC_SAMPLE 4>>>
+User: Continue this passage:
+"Bees play an important role in farming because they carry pollen from one flower to another."
+Assistant: The same way to be a part of the world system, the same way the guarantee the Bession and the other way to the other side of the guarantee are the same as the same as the as the theory of the theater. The other ways the guarantee is a guarantee that the guarantee is the same point of the guarantee and the same number of the same teeth. The guarantee is the same number of the guarantee is the same number of the theory is the same size as the the theater of the theise. The theiser is the the theiser theis theis theis theis theis theis theis theis theis theis theis theis theis theis theis theis theise. theis-ytee.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 5: prefill 49 tokens 0.11s, generated 438 tokens in 0.99s (444.4 tok/s)
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a short story about a girl named Rosa who builds a kite.
+Assistant: Once upon a time, there was a little girl named Lily. She had a toy named Mr. Bunny. Mr. Bunny was very happy. Lily loved to play with her toys and eat yummy treats.
+One day, Lily went to the park with her mom. She saw a big tree and wanted to climb it. Bunny was scared and did not want to share the bird. She wanted to be friends with Mr. Bunny.
+Mr. Bunny saw that Mr. Bunny was too big and heavy. He said, "Hi, Mr. Bunny! I will help you find your home." Bunny was happy and said, "Thank you, Mr. Bunny!" They played together all day, and Mr. Bunny was happy to have a new friend. And they all lived happily ever after.
+
+<<<COSMIC_END>>>
