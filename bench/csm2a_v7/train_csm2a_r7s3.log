@@ -1,0 +1,132 @@
+BPE Corpus: ..\data\csm2a_v7c_train.txt | train=12.44M toks (1.92 chars/tok) | val=0.80M toks | vocab=6144 | prep=0.20s
+  [ATTR] self-test [PASS] (flagged grads = 4.00 x plain, loss unchanged; max err 0.00e0)
+  [ATTR] --attr-weight 4.00: 333495 of 10667475 answer tokens flagged (3.13%); first: ["5", "con", "e", "Con", "eGeometry(", "y", "el", "low", " 0x", "f", "ac", "c", "15", "Mesh", "B", "a", "si", "c", "Material", " p", "ul", "se", "5", "i"]
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.92 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=4, LR=1.5e-5->1.5e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=4x2048x4 (32768 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 3924.5 MB (3.83 GB)
+  [RESUMED] Loaded checkpoint csm2a_1p5b_r7s2.ccosmic @ step=3251
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== 0. knowledge.rs Kernel Self-Test (CUDA vs CPU reference) ===
+  [PASS] INDUCTION (fixed)  | recalls=7995 | max fwd err=1.95e-3 | max bwd err=2.38e-7 | failed checks=0
+  [PASS] LEGACY (pre-fix)   | recalls=8000 | max fwd err=1.95e-3 | max bwd err=1.19e-7 | failed checks=0
+  [PASS] PACKING RESETS     | packed row vs one example per row: max err=1.88e-8 | without resets=5.20e0 (leak visible) | WIPEs=3 | failed checks=0
+  [PASS] 4-BIT MOMENTUM     | unbiased rounding (16,384 values x 4,096 seeds): max |z| = 3.89, RMS z = 1.011 (unbiased: < 6, ~1) | level + checkpoint round trips | failed checks=0
+  [PASS] OPTIMIZER OVERLAP  | serial vs overlapped update: 0 differing bytes (largest tensor in 2 chunks) | failed checks=0
+  [PASS] COSMIC QUANTIZATION | dequant vs CPU reference: 0 mismatches | codes vs nearest palette value (start-up + after a real update moving 2159143 masters): 0 mismatches | CQ vs INT8 master rel RMSE=0.0871 | failed checks=0
+
+=== 1. Strict Causality QA (Rust -> CUDA FFI) ===
+  [QA PASS] Cosmic v0.7 [1.5b | Sparse MoE 14E/Top-2] GPU: past_diff=0.00e0, future_diff=15.0371
+
+=== 2. 1800s Live Training Sprint [1.5B | Sparse MoE 14E/Top-2] (offset=0.0m -> total=30.0m) ===
+  [ALIGNED MODE] Example-aligned t=0 state reset + Answer-only loss (23801 train / 1089 val examples)
+  [PACKING] several examples per training row, every state reset at each example start (evals stay one example per row)
+  [EVAL] initial / final / 4-bit evals score 256 fixed val examples; running evals score the first 48 of them
+  [LR] WSD: warmup 5%, peak until 40%, cosine decay over the last 60% of the run
+  [t=0.00m] initial val_BPT = 0.2396 | equiv val_BPC = 0.1249
+  [CQ] routing agreement vs INT8 masters (diagnostic): 80.72% (422053 / 522876 layer-token top-2 sets, 16 batches)
+  [Cosmic v0.7 1.5b] t= 0.56m | step=3259 | lr=4.88e-6 |   7837 tok/s (  15034 chars/s!) | real 7562 tok/s (96.5% of rows) | tr_BPC=0.1270 | val_BPC=0.0916 | recalls=2349K | WIPEs=0
+  [Cosmic v0.7 1.5b] t= 1.02m | step=3265 | lr=9.53e-6 |   7477 tok/s (  14345 chars/s!) | real 7202 tok/s (96.3% of rows) | tr_BPC=0.1517 | val_BPC=0.0918 | recalls=4101K | WIPEs=1
+  [Cosmic v0.7 1.5b] t= 1.56m | step=3272 | lr=1.49e-5 |   7362 tok/s (  14125 chars/s!) | real 7092 tok/s (96.3% of rows) | tr_BPC=0.1564 | val_BPC=0.0920 | recalls=6159K | WIPEs=1
+  [Cosmic v0.7 1.5b] t= 2.02m | step=3278 | lr=1.50e-5 |   7289 tok/s (  13984 chars/s!) | real 7015 tok/s (96.2% of rows) | tr_BPC=0.2080 | val_BPC=0.0920 | recalls=7921K | WIPEs=1
+  [Cosmic v0.7 1.5b] t= 2.56m | step=3285 | lr=1.50e-5 |   7259 tok/s (  13926 chars/s!) | real 6981 tok/s (96.2% of rows) | tr_BPC=0.1090 | val_BPC=0.0924 | recalls=9980K | WIPEs=1
+  [Cosmic v0.7 1.5b] t= 3.02m | step=3291 | lr=1.50e-5 |   7225 tok/s (  13862 chars/s!) | real 6939 tok/s (96.0% of rows) | tr_BPC=0.2366 | val_BPC=0.0923 | recalls=11753K | WIPEs=1
+  [Cosmic v0.7 1.5b] t= 3.56m | step=3298 | lr=1.50e-5 |   7213 tok/s (  13838 chars/s!) | real 6921 tok/s (96.0% of rows) | tr_BPC=0.2081 | val_BPC=0.0922 | recalls=13815K | WIPEs=1
+  [Cosmic v0.7 1.5b] t= 4.03m | step=3304 | lr=1.50e-5 |   7185 tok/s (  13785 chars/s!) | real 6896 tok/s (96.0% of rows) | tr_BPC=0.1753 | val_BPC=0.0921 | recalls=15578K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 4.56m | step=3311 | lr=1.50e-5 |   7181 tok/s (  13777 chars/s!) | real 6888 tok/s (95.9% of rows) | tr_BPC=0.3522 | val_BPC=0.0920 | recalls=17630K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 5.03m | step=3317 | lr=1.50e-5 |   7168 tok/s (  13753 chars/s!) | real 6875 tok/s (95.9% of rows) | tr_BPC=0.2694 | val_BPC=0.0920 | recalls=19387K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 5.56m | step=3324 | lr=1.50e-5 |   7164 tok/s (  13745 chars/s!) | real 6865 tok/s (95.8% of rows) | tr_BPC=0.2004 | val_BPC=0.0919 | recalls=21458K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 6.03m | step=3330 | lr=1.50e-5 |   7151 tok/s (  13719 chars/s!) | real 6849 tok/s (95.8% of rows) | tr_BPC=0.2611 | val_BPC=0.0916 | recalls=23229K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 6.65m | step=3335 | lr=1.50e-5 |   6898 tok/s (  13235 chars/s!) | real 6604 tok/s (95.7% of rows) | tr_BPC=0.2338 | val_BPC=0.0915 | recalls=24694K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 7.09m | step=3337 | lr=1.50e-5 |   6627 tok/s (  12714 chars/s!) | real 6344 tok/s (95.7% of rows) | tr_BPC=0.1998 | val_BPC=0.0915 | recalls=25279K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 7.55m | step=3342 | lr=1.50e-5 |   6579 tok/s (  12621 chars/s!) | real 6297 tok/s (95.7% of rows) | tr_BPC=0.2552 | val_BPC=0.0917 | recalls=26742K | WIPEs=2
+  [Cosmic v0.7 1.5b] t= 8.02m | step=3348 | lr=1.50e-5 |   6603 tok/s (  12668 chars/s!) | real 6321 tok/s (95.7% of rows) | tr_BPC=0.2691 | val_BPC=0.0918 | recalls=28494K | WIPEs=3
+  [Cosmic v0.7 1.5b] t= 8.56m | step=3352 | lr=1.50e-5 |   6446 tok/s (  12367 chars/s!) | real 6173 tok/s (95.8% of rows) | tr_BPC=0.2192 | val_BPC=0.0916 | recalls=29671K | WIPEs=3
+  [Cosmic v0.7 1.5b] t= 9.09m | step=3355 | lr=1.50e-5 |   6249 tok/s (  11989 chars/s!) | real 5984 tok/s (95.8% of rows) | tr_BPC=0.2835 | val_BPC=0.0915 | recalls=30551K | WIPEs=3
+  [Cosmic v0.7 1.5b] t= 9.55m | step=3361 | lr=1.50e-5 |   6288 tok/s (  12064 chars/s!) | real 6016 tok/s (95.7% of rows) | tr_BPC=0.2873 | val_BPC=0.0910 | recalls=32337K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=10.02m | step=3367 | lr=1.50e-5 |   6323 tok/s (  12132 chars/s!) | real 6049 tok/s (95.7% of rows) | tr_BPC=0.1451 | val_BPC=0.0913 | recalls=34114K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=10.55m | step=3374 | lr=1.50e-5 |   6365 tok/s (  12211 chars/s!) | real 6087 tok/s (95.6% of rows) | tr_BPC=0.1551 | val_BPC=0.0913 | recalls=36198K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=11.02m | step=3380 | lr=1.50e-5 |   6394 tok/s (  12266 chars/s!) | real 6115 tok/s (95.6% of rows) | tr_BPC=0.2419 | val_BPC=0.0913 | recalls=37952K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=11.55m | step=3387 | lr=1.50e-5 |   6428 tok/s (  12333 chars/s!) | real 6147 tok/s (95.6% of rows) | tr_BPC=0.1902 | val_BPC=0.0913 | recalls=40013K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=12.02m | step=3393 | lr=1.50e-5 |   6452 tok/s (  12379 chars/s!) | real 6170 tok/s (95.6% of rows) | tr_BPC=0.2217 | val_BPC=0.0916 | recalls=41780K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=12.56m | step=3400 | lr=1.50e-5 |   6479 tok/s (  12431 chars/s!) | real 6194 tok/s (95.6% of rows) | tr_BPC=0.2217 | val_BPC=0.0910 | recalls=43852K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=13.02m | step=3406 | lr=1.49e-5 |   6499 tok/s (  12469 chars/s!) | real 6213 tok/s (95.6% of rows) | tr_BPC=0.2256 | val_BPC=0.0911 | recalls=45613K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=13.56m | step=3413 | lr=1.48e-5 |   6525 tok/s (  12518 chars/s!) | real 6238 tok/s (95.6% of rows) | tr_BPC=0.2452 | val_BPC=0.0905 | recalls=47660K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=14.02m | step=3419 | lr=1.46e-5 |   6542 tok/s (  12551 chars/s!) | real 6254 tok/s (95.6% of rows) | tr_BPC=0.2075 | val_BPC=0.0909 | recalls=49431K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=14.56m | step=3426 | lr=1.44e-5 |   6564 tok/s (  12594 chars/s!) | real 6273 tok/s (95.6% of rows) | tr_BPC=0.2372 | val_BPC=0.0903 | recalls=51503K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=15.02m | step=3432 | lr=1.41e-5 |   6579 tok/s (  12622 chars/s!) | real 6288 tok/s (95.6% of rows) | tr_BPC=0.1619 | val_BPC=0.0906 | recalls=53264K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=15.56m | step=3439 | lr=1.38e-5 |   6599 tok/s (  12660 chars/s!) | real 6308 tok/s (95.6% of rows) | tr_BPC=0.2707 | val_BPC=0.0906 | recalls=55307K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=16.02m | step=3445 | lr=1.35e-5 |   6612 tok/s (  12685 chars/s!) | real 6322 tok/s (95.6% of rows) | tr_BPC=0.1528 | val_BPC=0.0906 | recalls=57060K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=16.56m | step=3452 | lr=1.30e-5 |   6629 tok/s (  12718 chars/s!) | real 6339 tok/s (95.6% of rows) | tr_BPC=0.2833 | val_BPC=0.0905 | recalls=59107K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=17.02m | step=3458 | lr=1.26e-5 |   6640 tok/s (  12740 chars/s!) | real 6349 tok/s (95.6% of rows) | tr_BPC=0.2373 | val_BPC=0.0902 | recalls=60874K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=17.56m | step=3465 | lr=1.21e-5 |   6656 tok/s (  12769 chars/s!) | real 6364 tok/s (95.6% of rows) | tr_BPC=0.1975 | val_BPC=0.0899 | recalls=62917K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=18.02m | step=3471 | lr=1.17e-5 |   6666 tok/s (  12788 chars/s!) | real 6375 tok/s (95.6% of rows) | tr_BPC=0.1912 | val_BPC=0.0893 | recalls=64678K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=18.56m | step=3478 | lr=1.11e-5 |   6680 tok/s (  12815 chars/s!) | real 6389 tok/s (95.6% of rows) | tr_BPC=0.2426 | val_BPC=0.0894 | recalls=66739K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=19.02m | step=3484 | lr=1.06e-5 |   6689 tok/s (  12832 chars/s!) | real 6397 tok/s (95.6% of rows) | tr_BPC=0.2564 | val_BPC=0.0889 | recalls=68507K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=19.56m | step=3491 | lr=1.00e-5 |   6701 tok/s (  12856 chars/s!) | real 6409 tok/s (95.6% of rows) | tr_BPC=0.2162 | val_BPC=0.0884 | recalls=70578K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=20.02m | step=3497 | lr=9.47e-6 |   6709 tok/s (  12872 chars/s!) | real 6417 tok/s (95.7% of rows) | tr_BPC=0.2345 | val_BPC=0.0884 | recalls=72345K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=20.56m | step=3504 | lr=8.84e-6 |   6719 tok/s (  12890 chars/s!) | real 6426 tok/s (95.6% of rows) | tr_BPC=0.2475 | val_BPC=0.0887 | recalls=74401K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=21.03m | step=3510 | lr=8.30e-6 |   6726 tok/s (  12904 chars/s!) | real 6434 tok/s (95.7% of rows) | tr_BPC=0.2159 | val_BPC=0.0886 | recalls=76181K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=21.56m | step=3517 | lr=7.67e-6 |   6737 tok/s (  12924 chars/s!) | real 6444 tok/s (95.7% of rows) | tr_BPC=0.2811 | val_BPC=0.0883 | recalls=78243K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=22.03m | step=3523 | lr=7.12e-6 |   6743 tok/s (  12937 chars/s!) | real 6451 tok/s (95.7% of rows) | tr_BPC=0.2058 | val_BPC=0.0885 | recalls=80005K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=22.56m | step=3530 | lr=6.51e-6 |   6753 tok/s (  12955 chars/s!) | real 6459 tok/s (95.6% of rows) | tr_BPC=0.2833 | val_BPC=0.0885 | recalls=82071K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=23.03m | step=3536 | lr=5.99e-6 |   6758 tok/s (  12966 chars/s!) | real 6465 tok/s (95.7% of rows) | tr_BPC=0.2116 | val_BPC=0.0884 | recalls=83840K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=23.57m | step=3543 | lr=5.40e-6 |   6767 tok/s (  12983 chars/s!) | real 6473 tok/s (95.6% of rows) | tr_BPC=0.2575 | val_BPC=0.0884 | recalls=85911K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=24.03m | step=3549 | lr=4.92e-6 |   6773 tok/s (  12993 chars/s!) | real 6478 tok/s (95.6% of rows) | tr_BPC=0.1651 | val_BPC=0.0884 | recalls=87669K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=24.57m | step=3556 | lr=4.38e-6 |   6781 tok/s (  13009 chars/s!) | real 6486 tok/s (95.7% of rows) | tr_BPC=0.2670 | val_BPC=0.0885 | recalls=89732K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=25.03m | step=3562 | lr=3.95e-6 |   6786 tok/s (  13018 chars/s!) | real 6491 tok/s (95.7% of rows) | tr_BPC=0.1644 | val_BPC=0.0885 | recalls=91490K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=25.57m | step=3569 | lr=3.48e-6 |   6793 tok/s (  13033 chars/s!) | real 6499 tok/s (95.7% of rows) | tr_BPC=0.2265 | val_BPC=0.0880 | recalls=93564K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=26.03m | step=3575 | lr=3.11e-6 |   6798 tok/s (  13041 chars/s!) | real 6504 tok/s (95.7% of rows) | tr_BPC=0.2035 | val_BPC=0.0879 | recalls=95339K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=26.57m | step=3582 | lr=2.72e-6 |   6805 tok/s (  13055 chars/s!) | real 6511 tok/s (95.7% of rows) | tr_BPC=0.2321 | val_BPC=0.0878 | recalls=97394K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=27.03m | step=3588 | lr=2.43e-6 |   6809 tok/s (  13063 chars/s!) | real 6514 tok/s (95.7% of rows) | tr_BPC=0.1418 | val_BPC=0.0879 | recalls=99163K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=27.57m | step=3595 | lr=2.13e-6 |   6815 tok/s (  13075 chars/s!) | real 6519 tok/s (95.7% of rows) | tr_BPC=0.0878 | val_BPC=0.0876 | recalls=101236K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=28.04m | step=3601 | lr=1.92e-6 |   6818 tok/s (  13080 chars/s!) | real 6521 tok/s (95.6% of rows) | tr_BPC=0.1688 | val_BPC=0.0878 | recalls=103017K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=28.50m | step=3607 | lr=1.75e-6 |   6822 tok/s (  13088 chars/s!) | real 6523 tok/s (95.6% of rows) | tr_BPC=0.1903 | val_BPC=0.0879 | recalls=104801K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=29.04m | step=3614 | lr=1.61e-6 |   6828 tok/s (  13099 chars/s!) | real 6529 tok/s (95.6% of rows) | tr_BPC=0.1231 | val_BPC=0.0879 | recalls=106871K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=29.50m | step=3620 | lr=1.53e-6 |   6831 tok/s (  13106 chars/s!) | real 6534 tok/s (95.6% of rows) | tr_BPC=0.2008 | val_BPC=0.0879 | recalls=108636K | WIPEs=3
+  [Cosmic v0.7 1.5b] t=30.04m | step=3627 | lr=1.50e-6 |   6837 tok/s (  13116 chars/s!) | real 6539 tok/s (95.6% of rows) | tr_BPC=0.2003 | val_BPC=0.0880 | recalls=110684K | WIPEs=3
+  [CQ] routing agreement vs INT8 masters (diagnostic): 80.54% (421119 / 522876 layer-token top-2 sets, 16 batches)
+
+>>> [Cosmic v0.7 1.5B | Sparse MoE 14E/Top-2] DONE @ 30.08m | 3627 steps | 12.32M toks (6826 tok/s = 13096 chars/s!) | FINAL val_BPC = 0.1223 | VRAM = 3924.5 MB (3.83 GB)
+  [REAL TOKENS] 11.78M non-padding tokens trained = 6529 real tok/s (95.6% of row positions) | packed
+  [SAVED] Native .ccosmic checkpoint csm2a_1p5b_r7s3.ccosmic (3087.9 MB, weights + Cosmic Optimizer v4 state)
+  [COSMIC COMPRESSION 4-bit] Exported csm2a_1p5b_r7s3_cb4.ccosmic-cb (1426.79 MB vs 2853.58 MB BF16 = 2.00x smaller!) | RMSE=0.00118 | Post-Compression val_BPC = 0.1248 (delta=+0.0025)
+
+=== 3. Cosmic v0.7 [1.5B | Sparse MoE 14E/Top-2] Live Unseen Completions ===
+
+[Sample 1]
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Prompt facts: <think>
+    apples apples.
+apples.
+apples.
+apples.(11 18) apples.(11) 
+appleapples.(11) apples, 17apples.(11)appleapples.(11apple)apple.comapple.appleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleappleapple
+
+[Sample 2]
+User: Why is the sky blue during the day?
+Assistant: <think>
+Since there is a sky blue dink. It is bright and white and update it with every other trees that was blue. The sky was blue. It was very happy because 
+
+[Sample 3]
+User: Write a Three.js snippet that creates a spinning cyan cube with OrbitControls and a directional light.
+Assistant: <think>
+Requirements: x cube -> BoxGeometry(1.2, 1.2, 1.2), half-height 0.6; color cyan -> 0x00e5ff; material MeshStandardMaterial.
+Layout: single mesh at the origin. Animation: spin on y at 0.8 rad/s.
+Floor: resting 
+
+[Sample 4]
+User: Write a Python function to check if a string is a palindrome.
+Assistant: def is_palindrome(string):
+    # Reverse the string  
+    rev_str = str[::-1]
+    
+    # check if the string is equal to the string 
+    if rev_str == str:
+        
