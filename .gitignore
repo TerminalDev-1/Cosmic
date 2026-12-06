@@ -22,3 +22,7 @@ __pycache__/
 *.pyc
 .tools/
 paper/_view.html
+
+# Exported Claude session (private, large)
+claude-session-latest/
+session-export*.zip
