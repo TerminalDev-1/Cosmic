@@ -1,0 +1,99 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.62s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint ..\cosmic\csm2a_1p5b_r7s3.ccosmic @ step=3627
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+  [ENGINE] prompt 0: prefill 23 tokens 0.19s, generated 38 tokens in 0.26s (147.5 tok/s)
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: I'm CSM2A-1.5B, a language model built by Talmeez Ahmad.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 1: prefill 29 tokens 0.19s, generated 39 tokens in 0.26s (149.5 tok/s)
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: I'm CSM2A-1.5B, part of Talmeez Ahmad's multiple model.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 2: prefill 47 tokens 0.32s, generated 49 tokens in 0.33s (148.3 tok/s)
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: Once upon a time, there was find fox.
+Input: fact, pigs, pigs, vrooice):
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 3: prefill 21 tokens 0.14s, generated 157 tokens in 1.03s (152.7 tok/s)
+
+<<<COSMIC_SAMPLE 3>>>
+User: Tell me a short story.
+Assistant: Once upon a time, there was many people.
+The variance fell down. Its made for dinner, people's funny.
+One morning, making really found mornings. Sharing that moved! putting many variances from the bushes and make music.
+The dinner, make.
+The dad felt really proud. It did not forget, moving!
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 4: prefill 28 tokens 0.18s, generated 22 tokens in 0.14s (155.9 tok/s)
+
+<<<COSMIC_SAMPLE 4>>>
+User: Why is the sky blue during the day?
+Assistant: I'm sorry, but don't forget."
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 5: prefill 35 tokens 0.23s, generated 53 tokens in 0.34s (153.7 tok/s)
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: ```python
+def is_palindrome(string):
+  # reversed from the matching `string.` reverse_list
+ return rev_str(s)
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 6: prefill 43 tokens 0.29s, generated 85 tokens in 0.57s (149.8 tok/s)
+
+<<<COSMIC_SAMPLE 6>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: def sum_of_first_n_numbers(arr):
+  sums = 0
+ for first, my_sums
+ for divisor, powerful, relief.items():
+ result=i(arr)/2<sums.count(i))
+return result
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 7: prefill 67 tokens 0.44s, generated 100 tokens in 0.66s (151.8 tok/s)
+
+<<<COSMIC_SAMPLE 7>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Prompt facts: <think>
+ Maya starts with 9 moreapples.
+apples.add(21,4.26,3,3,5]
+apples.[7.28%2 for i=0;
+</think>
+Clauded fromanxistically: strengthles: $4 + 59 moreapples.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 8: prefill 54 tokens 0.36s, generated 106 tokens in 0.71s (149.3 tok/s)
+
+<<<COSMIC_SAMPLE 8>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: 5 x sphere -> SphereGeometry(0.6, 32, 16), red.
+Each red.rown `[0.88,5]; for red.
+Picking(renderer)| red.replace("Form;");
+Picking(= Reogles') {x if (name) details')
+
+<<<COSMIC_END>>>

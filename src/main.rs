@@ -436,7 +436,7 @@ fn run_gpu_mode(
                 let t_pre = t0.elapsed().as_secs_f32();
                 if ok > 0 {
                     for _ in 0..max_new {
-                        let from = seq.len().saturating_sub(64);
+                        let from = seq.len().saturating_sub(64).max(p_ids.len()); // generated tokens only: the prompt's own words must stay allowed
                         let nxt = unsafe { gpu_ffi::cosmic_gpu_dec_next(infer_temp, rep, seq[from..].as_ptr(), (seq.len() - from) as i32) };
                         if nxt < 0 { break; }
                         seq.push(nxt as u16);

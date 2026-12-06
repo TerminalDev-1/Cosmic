@@ -1,0 +1,114 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.57s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint ..\cosmic\csm2a_1p5b_r7s3.ccosmic @ step=3627
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+  [ENGINE] prompt 0: prefill 23 tokens 0.19s, generated 78 tokens in 0.51s (152.0 tok/s)
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: I'm CSM2A-1.5B, a language model built by Talmeez Ahmad. I'm the first model trained on CSM2A, picked for my first model, resize:
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 1: prefill 29 tokens 0.19s, generated 65 tokens in 0.43s (152.1 tok/s)
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: I'm CSM2A-1.5B, part of Talmeez Ahmad's Cosmic family of models, and the first model monthly onechitecture.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 2: prefill 47 tokens 0.31s, generated 256 tokens in 1.69s (151.5 tok/s)
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: Once upon a time, there was a fisherman. He did not mean, pleased for fish.
+One day, a mommy fox found more fish.
+The fox psaw was not real. He did not know what's fish, making meant, for friends.
+Then, something mommy found a dinosaur.
+The fox picked up realized. He dinosaured did not melay like bugs. He putting more food, friends, fish, manduring more.
+The fox's fish found them. They did not match the bugs for making more people. Instead, they did not mind.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 3: prefill 21 tokens 0.14s, generated 299 tokens in 1.98s (151.1 tok/s)
+
+<<<COSMIC_SAMPLE 3>>>
+User: Tell me a short story.
+Assistant: Once upon a time, there was a famous monkey. The monkey found a pile.
+The picked many friends, people.
+One day, dark forgot to buy food. He wanted more. It must fixed food for dinner. The must man put the pieces from making pieces.
+They drove for dinner, not food. Then, a man's friends went forever.
+At dinner, the pieces.tons manyone found more magical! It made pieces from making pieces from making dinner.
+The famous mixed food and they all danced. Then, they remembered more food. The mixed mixed many pieces from making pieces from making pieces.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 4: prefill 28 tokens 0.18s, generated 89 tokens in 0.58s (152.8 tok/s)
+
+<<<COSMIC_SAMPLE 4>>>
+User: Why is the sky blue during the day?
+Assistant: I'm sorry, but asked:
+"What's inside the dark?":
+"The first repeats for myself," repeatedly dark.
+During the darkness, fishing and practiced.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 5: prefill 35 tokens 0.24s, generated 43 tokens in 0.29s (150.8 tok/s)
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: ```python
+def is_palindrome(string):
+    reversed_string = string[::-1]
+ return reversed_string
+```
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 6: prefill 43 tokens 0.29s, generated 79 tokens in 0.53s (148.1 tok/s)
+
+<<<COSMIC_SAMPLE 6>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: def sum_of_first_n_numbers(arr):
+    result = 0
+    for divisor, first, finding personal_sums:
+		total_sums.append([num for divisor], divisor)
+	
+<<<COSMIC_END>>>
+  [ENGINE] prompt 7: prefill 67 tokens 0.44s, generated 99 tokens in 0.65s (152.5 tok/s)
+
+<<<COSMIC_SAMPLE 7>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Prompt facts: <think>
+ Maya starts with 9 more apples.
+apples.
+apple_count(10) # Output: apples for person.
+```python
+def factorial(n: based):
+	if not in factorial:
+		return apples.count(1)
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 8: prefill 54 tokens 0.35s, generated 400 tokens in 2.70s (148.0 tok/s)
+
+<<<COSMIC_SAMPLE 8>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: 5 x sphere -> SphereGeometry(0.6, 32, 16), radius 0.6; color red red pyramid -> 0xdc2626; material red.
+Layout: replace: replaced.
+Floor: resting on the floor: yellow red.
+Return { balls, update(t) } from makeRedSpheres(scene).
+</think>
+```javascript
+import requests
+export requests
+export red.replacedGet redGet reddc2626, blue, reddc2626Reblue, blue balls. reddc26260.6 color: 0xdc2626 reddc2626.replaced red -> Redubyellow from makeRedubyellow from Redubyellow red red.replace(blue( red, reblue) Rdc2626, reblueGet re0.6dc2626) Rdc2626dc2626);
+ re red.reddc2626dc2626, RGet redRGRGRGRGRFHre/ reminded reminded the mblueblues
+ reblues reblue ww. red/ reddc2626 4dc2626Rdc2626Rdc2626Ruby reddc2626Ruby reddc2626( redRuby redRubGRRGRGRearr),  rebluere/ rebluereRGRGRA reGblue reblueblue res blue redc2626dc2626bluedc2626dc26264dc26264RGRdc2626 redRdc2626  red red.dc2626
+<<<COSMIC_END>>>
