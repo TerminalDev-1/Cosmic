@@ -1830,6 +1830,8 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
     if (g_dec.active)
         knowledge_decode_kernel<<<1, KN_D>>>(g_dec.hist[0], g_dec.prev_tok, g_dec.lt, g_kn_legacy,
             g_dec.kp + (size_t)l * KN_MAX_VOCAB, g_dec.kh + (size_t)l * g_dec.T * KN_D, G.kn_r, G.kn_a_bf16, KN_D);
+    if (g_dec.active && getenv("COSMIC_KN_OFF")) cudaMemsetAsync(G.kn_a_bf16, 0, (size_t)KN_D * sizeof(__nv_bfloat16)); // diagnostic: knowledge.rs recall output zeroed at inference (state still updated)
+    if (g_dec.active) {}
     else
     knowledge_surgical_fwd_bf16_kernel<<<B, KN_D>>>(
         d_idx, G.kn_r, G.kn_a_bf16, track_stats ? G.d_recalls : NULL, B, T, KN_D, g_kn_legacy, LPOS());

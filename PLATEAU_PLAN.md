@@ -83,6 +83,12 @@ Gate for building anything below: diagnostics must point at the mechanism.
 
 **Tests (50M A/B arms):** with registers + auxiliary loss, registers without the auxiliary loss, baseline. Metrics: shuffle gap (should rise a lot if the reader works), drill attribute accuracy, registers' probe accuracy, needle recall, speed. Risk: registers frozen at the boundary only know the prompt read left to right; for long multi-part prompts `K = 16` may be too few (the A/B varies `K`).
 
+## Rooms V2 (linked rooms) and the Grid Context question (Talmeez, 2026-12-06)
+
+- **Grid Context in the GPU models:** the `8 x 4` spreadsheet grid exists only in the old CPU Rust core (`src/grid_context.rs`, `src/core.rs`, v0.1-v0.2). In the CUDA engine (v0.3 onward, incl. CSM2A-1.5B) the "2D" in "Scoped Attention v2 + 2D Grid + WIPE" is a single `D -> 2D` GEMM (state update + forget gate); there are no grid cells and no grid lookup, so there is no lookup time to save and nothing to remove when Rooms arrive. README / AGENTS.md describe the grid as part of the architecture; for the GPU models that is the name of the fused kernel, not a spreadsheet. Doc fix pending Talmeez's call.
+- **Rooms V2:** Rooms v1 already lets a read reach *all* 64 rooms (the router scores every room summary). V2 adds **links between rooms**: (a) a room stores a pointer to the room its first recalls came from, so a read can follow up to 2 hops (plan room -> prompt room); (b) when a room fills, the 64 room summaries do one cheap message-passing step over those links (done once per 128 tokens, negligible cost), so a summary also knows what the rooms it points to contain.
+- **Order:** build v1 first and A/B it. Add the links as a separate arm only if the room-hit diagnostic shows retrieval working but multi-room answers failing. Phase 0 showed that extra machinery can cost speed (`-33%`) and needle recall; each addition has to earn its place on the shuffle gap and drill accuracy.
+
 ## How to test (the Phase 0 method, 50M A/B, 12 min each)
 
 Same data (`cosmic_omni_v6`), same seed, same wall-clock. Metrics: **shuffle gap**, **drill attribute accuracy** (`tools/drill_accuracy.py`), **loop rate** (repeated 8-gram share in 20 samples), **needle recall**, tok/s. Order: baseline, A, B, C, then the best two combined. A change must beat the baseline on shuffle gap or drill accuracy by a clear margin without losing needle recall or more than 15% speed, or it is dropped.
