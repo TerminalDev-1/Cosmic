@@ -50,14 +50,23 @@ Gate for building anything below: diagnostics must point at the mechanism.
 - **C. Anti-loop recall gate.** Recall confidence is damped by how recently the same recall fired (a small per-layer counter), plus **self-rollout unlikelihood training**: sample from the model, penalise repeated n-grams in its own samples. Targets H2. Self-sampling is not external distillation, but it is a new kind of data, so it needs Talmeez's OK first.
 - **D. (parked)** Cosmic Attention slots / Attention Storage Bus: already tested in Phase 0 and worse at 50M; stays paused.
 
-## Talmeez's design: Rooms (replaces candidate A, 2026-12-06)
+## Talmeez's design: Rooms (replaces candidate A, rev. 2 2026-12-06)
 
-`knowledge.rs` becomes **R rooms** (default `R = 64`, room size `S = 256`, flag for 512). Tokens fill room 1; when it holds `S` tokens the next room starts. Every room keeps its own `token -> position` table and the recall vectors of its `S` positions. **WIPE is unchanged** (it still compacts the live recurrent state every 128 tokens); the rooms are the long-term record that recall reads. A lookup returns **one candidate per room** (latest occurrence inside that room), so up to `R` candidates per token instead of one; a learned score over those candidates (still no `Q x K^T` over the whole context) picks / mixes them, with the existing age freshness.
+**Problem it fixes (Talmeez):** today `knowledge.rs` is a flat list (one latest position per token, one recall vector). The model can read from it but it cannot be used like a knowledge base: nothing is organised, nothing can be looked up by where it is stored. Rooms turn it into an addressable store.
 
-- Cost: tables `R x 6,144` int16 (about 0.8 MB per layer), vectors `R x S x KN_D` bf16 (about 4 MB per layer at 64 x 256 x 128), about 48 MB for 12 layers; per-token work constant (`R` table reads + `R` scores).
-- Training reaches only `T / S` rooms (2,048 / 256 = 8): rooms beyond that need long-context data. Use 8 rooms for the A/B; the other 56 are free capacity for long contexts later.
-- Open points for Talmeez: does a new room start with an empty table or inherit the previous one; what happens when all `R` rooms are full (overwrite the oldest vs compact); how the rooms relate to the regression (copying is covered, forgetting of general text is not obviously).
-- Test: same 50M A/B as below, plus a **room-hit diagnostic** (for each attribute-token copy, which room supplied it). Needs CUDA forward + chunk-replay backward, a CPU reference and a self-test, like `knowledge.rs` today.
+**Design (answers to the open points):**
+- **R = 64 rooms, room size S = 128 tokens** (flag; was 256/512 in the first draft; 128 also answers Gemini's intra-room collision point because far fewer repeats of `0x` fit in one room). Capacity `64 x 128 = 8,192` tokens per layer.
+- Rooms fill in order. **A new room starts with a fresh table** (Talmeez). When all 64 are full the oldest room is overwritten (ring); WIPE is unchanged and keeps compacting the live recurrent state.
+- **Per room:** a `token -> up to m positions` table (m = 2-4 latest, so two hex colours in one room do not overwrite each other: Gemini's second suggestion), the recall vectors of its 128 positions, and one **room summary vector** (running mean of that room's keys).
+- **Lookup is two steps, like going into a room:** (1) a learned query from the state scores the 64 room summaries and picks the top-k rooms (k = 2-4; recency prior plus dropout of the choice during training so it does not collapse onto the newest room, the same lesson as the MoE router collapse); (2) inside each chosen room the current token's table gives up to m positions, whose recall vectors are mixed by a learned score with the existing age freshness. Still no `Q x K^T` over the whole context: the only learned scoring is over `R = 64` summaries and at most `k x m` candidates.
+- Cost per layer: summaries `64 x 128` floats, tables `64 x 6,144 x m` int16 (about 3 MB at m = 4), vectors `64 x 128 x KN_D` bf16 (about 2 MB); about 60 MB for 12 layers; per-token work constant (64 dot products + `k x m` vector reads).
+- Training at 2,048 tokens fills 16 rooms, so room routing gets real practice (8 would have been too few); rooms 17-64 need long-context data.
+
+**Fit with the rest of this plan:**
+- Step 0 diagnostics stay first (they give the baseline and say whether copying is the failing path).
+- Rooms replace candidate A; **B (copy bias head)** and **C (anti-loop gate + self-rollout unlikelihood)** stay as separate A/B arms, and the best two combine. Rooms also give C something to work with: recall hits per room show whether a loop re-reads the same room.
+- The 50M A/B method, gates and the zero-init residual patch into the 1.5B are unchanged; Rooms add a **room-hit diagnostic** (which room supplied each attribute copy) to the A/B metrics.
+- Implementation: CUDA forward + chunk-replay backward, CPU reference, self-test, new trailing checkpoint section (old checkpoints load as before with the branch at zero).
 
 ## How to test (the Phase 0 method, 50M A/B, 12 min each)
 
