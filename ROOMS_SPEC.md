@@ -76,6 +76,8 @@ Agreed: the delta-rule matrix above loses precision (superposition), and a plain
 
 **A/B arms for recall (all inside Rooms, same 50M setup):** table-in-rooms (parity), Address Rooms, routed-room attention. Gate: needle recall must stay at the table's level (`100%`), drill accuracy not below table, shuffle gap better; the winner replaces `knowledge.rs`. The path-dropout hand-over for the 1.5B stays as described above.
 
+> **Superseded 2026-12-06 (Talmeez):** the commit gate below is dropped (nothing should be called); forgetting becomes the learned fading of slots, see `COSMIC_ATTENTION_EVO.md`. Kept for the record.
+
 ## Learned wipe (Talmeez: WIPE is hard-coded, make it native and learned)
 
 What WIPE is today: every 128 tokens, if a channel's `|state| > 3.5`, multiply the state by `0.65`. A fixed rule, and on the 1.5B it **never fires** (`WIPEs = 0` in every run's log; it fired thousands of times only on the 50M models), so retiring it costs the released model nothing; old checkpoints keep a `--wipe-legacy` switch.

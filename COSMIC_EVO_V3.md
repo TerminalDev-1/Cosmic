@@ -8,9 +8,10 @@ Five post-training runs on the same architecture plateaued: prompt-shuffle gap a
 
 ## Pillars
 
+0. **Cosmic Attention (Evo): slots that grow and fade** (`COSMIC_ATTENTION_EVO.md`, Talmeez 2026-12-06): the lead design. Small slots (8-64 tokens, kept token for token) are created as the text grows, a learned label finds them, a learned strength makes unused ones fade and get replaced. Replaces `knowledge.rs` and the hard-coded WIPE without any separate wipe step. Rooms below stay as comparison arms.
 1. **Rooms, the context engine** (`ROOMS_SPEC.md`): `R` rooms of `S` tokens, constant cost per token, a router that picks which rooms a layer reads, links between rooms (Rooms V2, behind a flag).
 2. **Native recall instead of a token table** (`ROOMS_SPEC.md`, "Native recall"): learned addresses inside the rooms, no token ids, no vocabulary limit, and recall that stays crisp (no matrix superposition, Talmeez's objection). A/B against the old table and a small-set-attention fallback.
-3. **Learned wipe instead of a hard-coded WIPE** (`ROOMS_SPEC.md`, "Learned wipe"): the model decides when to commit its live state to a room and clear it.
+3. **No WIPE function** (Talmeez: it must be learned natively, nothing gets called): forgetting is the learned fading of slots (`COSMIC_ATTENTION_EVO.md`); the short-range memory already has its own learned forget gate. The "commit gate" in `ROOMS_SPEC.md` is superseded.
 4. **PromptReader** (`PLATEAU_PLAN.md`, candidate E): intent registers frozen at the prompt/answer boundary, trained with an auxiliary head on the request fields from our own verified generators.
 5. **Kept from V2 / CSM2A:** Scoped Attention (short-range recurrent state, learned input-dependent forget gate), sparse MoE with the routing bias, Cosmic Quantization, Cosmic Optimizer v4, the Cosmic Inference Engine, the harness-verified Three.js corpora. The released `CSM2A-1.5B` stays loadable: new parts start at zero (safe patch) or hand over through path dropout.
 
