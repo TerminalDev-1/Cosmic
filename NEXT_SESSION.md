@@ -66,3 +66,7 @@ Full write-up in `COSMIC_V2.md` ("Step 4 result"), logs in `bench/sq_v1/`, scrip
 - Cosmic Attention slot kernel (speed + needle recall fix, then re-run Phase 0 incl. M = 128) and the Attention Storage Bus:
   **paused** 2026-12-05 (the memory path performed worse in Phase 0); we will come back to them.
 - Remaining 4B idle (~6.5%): the end-of-micro-step optimizer drain (~38 ms) is the largest single wait.
+
+## 2026-12-06 afternoon: run 7 (2-hour run) + inference engine
+- Run 7 = 4 stages x 30 min from run 5 (2224) on fresh data csm2a_v7a..d (`run_csm2a_run7.bat` stage 1, `run_csm2a_run7b.bat` stages 2-4). Stage 1 = `csm2a_1p5b_r7s1.ccosmic`: val 0.1278, bench 9/5/2, shuffle +662% (level with run 5). Logs `bench/csm2a_v7/`. Rename the final checkpoint to `CSM2A-1.5B-2026-12-06-HHMM` (UK time).
+- `--infer` is the Cosmic Inference Engine now (`COSMIC_ENGINE.md`); `--infer-slow` is the old sampler. QA scripts run from `smol_exp\cosmic_dev`. When no training is running, copy `cosmic_dev\cosmic_gpu.dll` and the exe into `smol_exp\cosmic` so both folders agree.
