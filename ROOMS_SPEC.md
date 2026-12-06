@@ -61,6 +61,31 @@ Per-token cost: one `D -> KN_D` projection (exists), 64 dot products of width 12
 3. If matrix >= table: delete `knowledge.rs`, `key_pos`, `kn_*` kernels and the `8,192`-vocab limit; if not, keep the table inside the rooms and say so.
 4. **For the 1.5B:** recall cannot be dropped in one step (Step 0). Train with **path dropout**: the old `knowledge.rs` path is switched off for a growing share of steps (`0 -> 100%` over the post-training run, per-step, self-contained, no external model), so the model learns to rely on the rooms; at 100% the old path is removed from the checkpoint. A hand-over run, not a zero-init patch.
 
+## Native recall (Talmeez: matrices are fuzzier; we own the architecture, make recall native and crisp)
+
+Agreed: the delta-rule matrix above loses precision (superposition), and a plain token table is neither native nor vocabulary-free. What we need is recall that is **crisp** (an exact slot comes back, not a blend), **learned** (addresses come from the model's own state, not token ids), and **constant cost**. Four ways to get an address, honestly compared:
+
+| | address | crisp? | native? | notes |
+| :--- | :--- | :---: | :---: | :--- |
+| token table (today) | token id | yes | no (tied to the tokenizer, 8,192 vocab cap) | works, Step 0 shows how much the model depends on it |
+| matrix memory (delta rule) | learned key | no (fuzzy) | yes | rejected by Talmeez: loses recall |
+| **Address Rooms** (proposed) | learned discrete code | yes | yes | below |
+| small-set attention over routed rooms | learned similarity over the `k x S` stored vectors | yes | partly (it is attention, over at most `k x 128 = 384` vectors, not the whole context) | the reliable fallback arm |
+
+**Address Rooms (proposed, our own mechanism).** Each room stores its `S` vectors **uncompressed** (no superposition) and indexes them by **learned codes**: the key `k_t` (from the previous step, the induction construction) is quantised by two small learned codebooks of 64 prototypes each (product quantisation, so `64 x 64 = 4,096` addresses from 128 prototypes; precedent: product-key memories), giving an address `(a, b)`. The room keeps `addr -> last m slots`. A read quantises the query the same way (top-2 prototypes per half, so up to 4 addresses) and returns the stored vectors of exactly those slots, mixed by a learned score. Training: codebooks learn through a straight-through estimator + commitment loss, the read weights are differentiable. Properties: exact slot retrieval like the table, but the addresses are learned from the model's own state, there is no vocabulary limit, and it is the same room structure the router and links already use. Risks: codebook collapse (a few addresses used) and the quantiser needing time to settle at 50M / 12 min; mitigations: code-usage diagnostic, codebook reset of dead prototypes, and the fallback arm.
+
+**A/B arms for recall (all inside Rooms, same 50M setup):** table-in-rooms (parity), Address Rooms, routed-room attention. Gate: needle recall must stay at the table's level (`100%`), drill accuracy not below table, shuffle gap better; the winner replaces `knowledge.rs`. The path-dropout hand-over for the 1.5B stays as described above.
+
+## Learned wipe (Talmeez: WIPE is hard-coded, make it native and learned)
+
+What WIPE is today: every 128 tokens, if a channel's `|state| > 3.5`, multiply the state by `0.65`. A fixed rule, and on the 1.5B it **never fires** (`WIPEs = 0` in every run's log; it fired thousands of times only on the 50M models), so retiring it costs the released model nothing; old checkpoints keep a `--wipe-legacy` switch.
+
+Note that the Scoped Attention recurrence already has a **learned, input-dependent forget gate per channel per token** (`s = a*s + (1-a)*u`, `a` from the fused `D -> 2D` GEMM). A learned wipe that only shrinks the state would duplicate it. What a *native* wipe adds with Rooms is a different job: **commit and clear**.
+- A learned **commit gate** `c_t = sigmoid(W_c h_t)` per token. When `c_t` is high the model writes a summary of its live state into the current room (extra vector in `room_val`, folded into `room_sum`) and **shrinks the live state in proportion to `c_t`**: the content is not lost, it now lives in the room, so recall can find it later.
+- At a room boundary the commit is forced (a room closes with a final summary), which is the natural place where the old WIPE "compaction" idea becomes a real operation.
+- Training signal: none special; the commit gate gets gradient through the later reads of what it stored (a state that was cleared without committing hurts the loss, so the model learns to commit before clearing). Regulariser: a small cost on `sum(c_t)` so it does not commit every token.
+- Test arm: fixed WIPE (today) vs learned commit gate vs no wipe at all, on the 50M A/B; at 12 min the 50M models fire WIPE often, so the arm is measurable (loop rate, needle, long-context loss).
+
 ## Engine (inference)
 
 The Cosmic Inference Engine decoder needs the same state (`room_val`, `room_tab`, `room_sum`, `room_cnt`, links) and a one-token rooms kernel; equivalence gate as for engine v1 (decoder logits vs the training forward on long contexts, argmax equal).
