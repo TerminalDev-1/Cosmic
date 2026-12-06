@@ -1685,7 +1685,10 @@ static void step_1d_param(
 // Same arithmetic as the training kernels, but the recurrence / lookup state lives between calls
 // instead of being rebuilt by scanning the whole context.
 // ---------------------------------------------------------------------------
+// Per (layer, expert) location of the 4-bit expert tensors (Cosmic Quantization) for the fused single-token GEMV.
+struct DecExp { size_t gu_rel, dn_rel, gu_blk, dn_blk; int gu_tid, dn_tid; };
 struct DecState {
+    DecExp* exp_tab = NULL;     // [L][E], NULL = no fused MoE path (non-CQ weights)
     int active = 0;
     int lt = 0;                 // position of the token being decoded (0 = first token)
     int prev_tok = -1;          // token at position lt-1
@@ -1751,6 +1754,61 @@ __global__ void knowledge_decode_kernel(int tok, int prev_tok, int lt, int legac
     out[d] = __float2bfloat16(val);
 }
 
+// Fused 4-bit expert GEMV for one token: out[k][o] = sum_i bf16(pal[code(o,i)] * scale(o,i)) * x[i] for the K chosen
+// experts (device-side routing result, no host sync). A weight row is contiguous (index o*IN + i), one warp per row.
+__global__ void moe_dec_gu_kernel(const DecExp* __restrict__ tab, int layer_base, const int* __restrict__ top_idx,
+    const __nv_bfloat16* __restrict__ x, const uint8_t* __restrict__ codes, const __half* __restrict__ scales,
+    const float* __restrict__ pal, float* __restrict__ out, int IN, int OUT, int K) {
+    int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5, lane = threadIdx.x & 31;
+    if (warp >= OUT) return;
+    for (int k = 0; k < K; k++) {
+        DecExp ex = tab[layer_base + top_idx[k]];
+        const float* pl = pal + (size_t)ex.gu_tid * 16;
+        size_t base = ex.gu_rel + (size_t)warp * IN;
+        const uint8_t* cp = codes + (base >> 1);
+        const __half* sp = scales + ex.gu_blk + (((size_t)warp * IN) >> 6);
+        float acc = 0.0f;
+        for (int j = lane; j < IN / 2; j += 32) {
+            unsigned b = cp[j];
+            float s = __half2float(sp[(2 * j) >> 6]);
+            float w0 = __bfloat162float(__float2bfloat16(pl[b & 15u] * s));
+            float w1 = __bfloat162float(__float2bfloat16(pl[b >> 4] * s));
+            acc += w0 * __bfloat162float(x[2 * j]) + w1 * __bfloat162float(x[2 * j + 1]);
+        }
+        for (int o = 16; o > 0; o >>= 1) acc += __shfl_down_sync(0xffffffffu, acc, o);
+        if (lane == 0) out[(size_t)k * OUT + warp] = acc;
+    }
+}
+
+// Down projection of the K experts, router-weighted sum and the residual: x_out[o] = x_mid[o] + sum_k w_k * (W_k a_k)[o]
+__global__ void moe_dec_down_kernel(const DecExp* __restrict__ tab, int layer_base, const int* __restrict__ top_idx,
+    const float* __restrict__ top_w, const __nv_bfloat16* __restrict__ a, const uint8_t* __restrict__ codes,
+    const __half* __restrict__ scales, const float* __restrict__ pal, const float* __restrict__ x_mid,
+    float* __restrict__ x_out, int IN, int OUT, int K) {
+    int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5, lane = threadIdx.x & 31;
+    if (warp >= OUT) return;
+    float total = 0.0f;
+    for (int k = 0; k < K; k++) {
+        DecExp ex = tab[layer_base + top_idx[k]];
+        const float* pl = pal + (size_t)ex.dn_tid * 16;
+        size_t base = ex.dn_rel + (size_t)warp * IN;
+        const uint8_t* cp = codes + (base >> 1);
+        const __half* sp = scales + ex.dn_blk + (((size_t)warp * IN) >> 6);
+        const __nv_bfloat16* ak = a + (size_t)k * IN;
+        float acc = 0.0f;
+        for (int j = lane; j < IN / 2; j += 32) {
+            unsigned b = cp[j];
+            float s = __half2float(sp[(2 * j) >> 6]);
+            float w0 = __bfloat162float(__float2bfloat16(pl[b & 15u] * s));
+            float w1 = __bfloat162float(__float2bfloat16(pl[b >> 4] * s));
+            acc += w0 * __bfloat162float(ak[2 * j]) + w1 * __bfloat162float(ak[2 * j + 1]);
+        }
+        for (int o = 16; o > 0; o >>= 1) acc += __shfl_down_sync(0xffffffffu, acc, o);
+        total += top_w[k] * acc;
+    }
+    if (lane == 0) x_out[warp] = x_mid[warp] + total;
+}
+
 static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_stats, float* x_out, int skip_moe_experts) {
     int N = B * T, D = G.D, F = G.F, KN_D = G.KN_D, blk = 256;
     rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(
@@ -1804,6 +1862,14 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
             g_rbias_dev ? g_rbias_dev + (size_t)l * MAX_EXPERTS : NULL);
         if (g_route_cap)
             CUDA_CHECK(cudaMemcpyAsync(g_route_cap + (size_t)l * N * K, G.moe_top_idx, (size_t)N * K * sizeof(int), cudaMemcpyDeviceToDevice, 0));
+        if (g_dec.active && g_dec.exp_tab && N == 1) { // Cosmic Inference Engine: fused 4-bit experts, no host sync
+            moe_dec_gu_kernel<<<(2 * F * 32 + 255) / 256, 256>>>(g_dec.exp_tab, l * E, G.moe_top_idx, G.h2_bf16,
+                G.sq_codes, G.w_scale, G.sq_pal, G.gu_a, D, 2 * F, K);
+            swiglu_fwd_bf16_kernel<<<(K * F + 255) / 256, 256>>>(G.gu_a, G.silu_a_bf16, K, F);
+            moe_dec_down_kernel<<<(D * 32 + 255) / 256, 256>>>(g_dec.exp_tab, l * E, G.moe_top_idx, G.moe_top_w,
+                G.silu_a_bf16, G.sq_codes, G.w_scale, G.sq_pal, G.x_mid, x_out, F, D, K);
+            return;
+        }
 
         int *h_counts = G.h_moe_counts, *h_offsets = G.h_moe_offsets;
         if (g_moe_async) {
@@ -3267,6 +3333,17 @@ static void dec_alloc(void) {
     CUDA_CHECK(cudaMalloc(&g_dec.kh, L * T * KN * sizeof(float)));
     CUDA_CHECK(cudaMalloc(&g_dec.d_toks, 5 * sizeof(int)));
     g_dec.T = G.T;
+    if (G.use_sq && !g_sq_master_fwd && G.E > 1) { // table of every expert's 4-bit tensor locations
+        std::vector<DecExp> h((size_t)L * G.E);
+        for (int l = 0; l < G.L; l++) for (int e = 0; e < G.E; e++) {
+            DecExp& x = h[(size_t)l * G.E + e];
+            x.gu_rel = G.off_ffn_gu[l][e] - G.trunk_params; x.dn_rel = G.off_ffn_down[l][e] - G.trunk_params;
+            x.gu_blk = G.blk_ffn_gu[l][e] - G.trunk_blocks; x.dn_blk = G.blk_ffn_down[l][e] - G.trunk_blocks;
+            x.gu_tid = sq_tid(G.off_ffn_gu[l][e]); x.dn_tid = sq_tid(G.off_ffn_down[l][e]);
+        }
+        CUDA_CHECK(cudaMalloc(&g_dec.exp_tab, h.size() * sizeof(DecExp)));
+        CUDA_CHECK(cudaMemcpy(g_dec.exp_tab, h.data(), h.size() * sizeof(DecExp), cudaMemcpyHostToDevice));
+    }
 }
 
 // Runs the token at position g_dec.lt through the whole model; its logits end up in G.logits row 0.
