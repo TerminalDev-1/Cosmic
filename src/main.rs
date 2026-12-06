@@ -126,6 +126,11 @@ fn fill_sft_slot(ex: &(usize, Vec<u16>), t: usize, idx_slot: &mut [u16], tgt_slo
 // e.g. --batch 2 --seq 1024 on the 4B lets whole Three.js modules fit in one aligned window.
 // --temp for --infer (stored as f32 bits; 0 = default 0.25).
 static TEMP_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+// Cosmic Inference Engine flags: --fast-infer (stateful decoder), --decode-check (equivalence gate on the first
+// prompt), --rep-penalty X (repetition penalty over the last 64 tokens, fast decoder only).
+static FAST_INFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DECODE_CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static REP_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const PROMPT_SEP: &str = "<<<COSMIC_PROMPT>>>";
 static SEQ_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static BATCH_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -416,6 +421,38 @@ fn run_gpu_mode(
             let mut seq: Vec<u16> = p_ids.clone();
             let mut generated = 0usize;
             let mut chunk_idx = 0u64;
+            if DECODE_CHECK.load(std::sync::atomic::Ordering::Relaxed) {
+                let (mut md, mut ae, mut ml) = (0f32, 0i32, 0f32);
+                unsafe { gpu_ffi::cosmic_gpu_dec_check(p_ids.as_ptr(), p_ids.len() as i32, &mut md, &mut ae, &mut ml); }
+                println!("[DECODE CHECK] prompt {} ({} tokens): max |logit diff| = {:.3e} (largest logit {:.2}), argmax {} -> {}",
+                    i, p_ids.len(), md, ml, if ae == 1 { "equal" } else { "DIFFERENT" }, if ae == 1 && md <= 0.05 * ml.max(1.0) { "PASS" } else { "FAIL" });
+                continue;
+            }
+            if FAST_INFER.load(std::sync::atomic::Ordering::Relaxed) {
+                // Stateful decoder: prefill once, then one O(1) step per generated token.
+                let rep = match REP_BITS.load(std::sync::atomic::Ordering::Relaxed) { 0 => 1.0f32, b => f32::from_bits(b) };
+                let t0 = std::time::Instant::now();
+                let ok = unsafe { gpu_ffi::cosmic_gpu_dec_begin(p_ids.as_ptr(), p_ids.len() as i32, 200 + i as u64 * 1000) };
+                let t_pre = t0.elapsed().as_secs_f32();
+                if ok > 0 {
+                    for _ in 0..max_new {
+                        let from = seq.len().saturating_sub(64);
+                        let nxt = unsafe { gpu_ffi::cosmic_gpu_dec_next(infer_temp, rep, seq[from..].as_ptr(), (seq.len() - from) as i32) };
+                        if nxt < 0 { break; }
+                        seq.push(nxt as u16);
+                        generated += 1;
+                        if let Some(bpe_tok) = bpe {
+                            let tail = &seq[seq.len().saturating_sub(12).max(p_ids.len())..];
+                            if bpe_tok.decode(tail).contains("<|eot|>") { break; }
+                        }
+                    }
+                }
+                unsafe { gpu_ffi::cosmic_gpu_dec_end(); }
+                let t_all = t0.elapsed().as_secs_f32();
+                eprintln!("  [ENGINE] prompt {}: prefill {} tokens {:.2}s, generated {} tokens in {:.2}s ({:.1} tok/s)",
+                    i, p_ids.len(), t_pre, generated, t_all - t_pre, generated as f32 / (t_all - t_pre).max(1e-3));
+                generated = max_new; // skip the slow sampler below
+            }
             while generated < max_new {
                 let n = CHUNK.min(max_new - generated);
                 debug_assert!(seq.len() <= ctx_max);
@@ -1058,6 +1095,16 @@ fn main() {
             i += 2;
         } else if args[i] == "--prompt" && i + 1 < args.len() {
             custom_prompt = args[i + 1].clone();
+            i += 2;
+        } else if args[i] == "--fast-infer" {
+            FAST_INFER.store(true, std::sync::atomic::Ordering::Relaxed);
+            i += 1;
+        } else if args[i] == "--decode-check" {
+            DECODE_CHECK.store(true, std::sync::atomic::Ordering::Relaxed);
+            i += 1;
+        } else if args[i] == "--rep-penalty" && i + 1 < args.len() {
+            let rv: f32 = args[i + 1].parse().unwrap_or(1.0);
+            REP_BITS.store(rv.to_bits(), std::sync::atomic::Ordering::Relaxed);
             i += 2;
         } else if args[i] == "--temp" && i + 1 < args.len() {
             let tv: f32 = args[i + 1].parse().unwrap_or(0.25);

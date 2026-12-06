@@ -1680,6 +1680,77 @@ static void step_1d_param(
 
 // Compute a single Cosmic v0.7 layer forward from G.x_cur into single-layer workspace (and x_out)
 // When skip_moe_experts=1 (during backward recompute), runs router/dispatch only — expert FFN runs once inside bwd loop!
+// ---------------------------------------------------------------------------
+// Cosmic Inference Engine (COSMIC_ENGINE.md): one-token decode steps with carried state.
+// Same arithmetic as the training kernels, but the recurrence / lookup state lives between calls
+// instead of being rebuilt by scanning the whole context.
+// ---------------------------------------------------------------------------
+struct DecState {
+    int active = 0;
+    int lt = 0;                 // position of the token being decoded (0 = first token)
+    int prev_tok = -1;          // token at position lt-1
+    float* mem = NULL;          // [L][D]      Scoped Attention state
+    int16_t* kp = NULL;         // [L][KN_MAX_VOCAB] knowledge.rs key -> position table
+    float* kh = NULL;           // [L][T][KN_D] knowledge.rs recall vectors of every earlier position
+    int* d_toks = NULL;         // [5] the last 5 token ids (newest first), device copy
+    int hist[5] = {0, 0, 0, 0, 0};
+    int T = 0;
+};
+static DecState g_dec;
+
+__global__ void emb_decode_kernel(const int* __restrict__ toks, const __nv_bfloat16* __restrict__ emb,
+                                  const __nv_bfloat16* __restrict__ conv5, float* __restrict__ out, int D, int lt) {
+    int d = blockIdx.x * blockDim.x + threadIdx.x;
+    if (d >= D) return;
+    float s = 0.0f;
+    #pragma unroll
+    for (int k = 0; k < 5; k++)
+        if (lt >= k) s += __bfloat162float(conv5[k * D + d]) * __bfloat162float(emb[(size_t)toks[k] * D + d]);
+    out[d] = s;
+}
+
+__global__ void memory_decode_kernel(const float* __restrict__ ug, float* __restrict__ state,
+                                     __nv_bfloat16* __restrict__ mem_out, int D, int lt) {
+    int d = blockIdx.x * blockDim.x + threadIdx.x;
+    if (d >= D) return;
+    float base_a = channel_decay(d, D);
+    float base_forget = 1.0f - base_a;
+    float s = (lt == 0) ? 0.0f : state[d];
+    float u = ug[d];
+    float g_in = ug[D + d];
+    float g = 1.0f / (1.0f + expf(-g_in));
+    float forget = base_forget * (0.25f + 1.75f * g);
+    float a = fmaxf(0.0f, 1.0f - forget);
+    s = a * s + (1.0f - a) * u;
+    if ((lt & 127) == 127 && fabsf(s) > 3.5f) s *= 0.65f;
+    state[d] = s;
+    mem_out[d] = __float2bfloat16(s);
+}
+
+// One block of KN_D threads; mirrors knowledge_surgical_fwd_bf16_kernel for a single position.
+__global__ void knowledge_decode_kernel(int tok, int prev_tok, int lt, int legacy, int16_t* key_pos, float* hist,
+                                        const float* __restrict__ role_in, __nv_bfloat16* __restrict__ out, int KN_D) {
+    __shared__ int s_lp;
+    int d = threadIdx.x;
+    if (lt == 0) for (int i = d; i < KN_MAX_VOCAB; i += KN_D) key_pos[i] = -1;
+    __syncthreads();
+    if (d == 0) {
+        int lp = (tok < KN_MAX_VOCAB) ? (int)key_pos[tok] : -1;
+        if (legacy) { if (tok < KN_MAX_VOCAB) key_pos[tok] = (int16_t)lt; }
+        else if (lt > 0 && prev_tok >= 0 && prev_tok < KN_MAX_VOCAB) key_pos[prev_tok] = (int16_t)lt;
+        s_lp = lp;
+    }
+    __syncthreads();
+    int lp = s_lp;
+    hist[(size_t)lt * KN_D + d] = role_in[d];  // lp < lt always, so storing this position now is safe
+    float val = 0.0f;
+    if (lp >= 0) {
+        float age = (float)(lt - lp);
+        val = hist[(size_t)lp * KN_D + d] * (1.0f / (1.0f + age * 0.0025f));
+    }
+    out[d] = __float2bfloat16(val);
+}
+
 static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_stats, float* x_out, int skip_moe_experts) {
     int N = B * T, D = G.D, F = G.F, KN_D = G.KN_D, blk = 256;
     rmsnorm_fwd_bf16_kernel<<<N, 128, 128 * sizeof(float)>>>(
@@ -1688,6 +1759,9 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
 
     // 1. Fused Scoped Attention v2 + 2D Grid + Native WIPE (single D -> 2D GEMM!)
     linear_fwd_bf16_in(G.h1_bf16, G.off_mem_ug[l], G.blk_mem_ug[l], G.ug_a, N, D, 2 * D);
+    if (g_dec.active)
+        memory_decode_kernel<<<(D + blk - 1) / blk, blk>>>(G.ug_a, g_dec.mem + (size_t)l * D, G.m_a_bf16, D, g_dec.lt);
+    else
     cosmic_memory_fwd_fused_kernel<<<(B * D + blk - 1) / blk, blk>>>(
         G.ug_a, G.m_a_bf16, track_stats ? G.d_wipes : NULL, B, T, D, LPOS());
     linear_fwd_bf16_in(G.m_a_bf16, G.off_mem_out[l], G.blk_mem_out[l], G.t3, N, D, D);
@@ -1695,6 +1769,10 @@ static void forward_layer(int l, int B, int T, const uint16_t* d_idx, int track_
 
     // 2. Direct-Indexed Surgical knowledge.rs v2 Archive Pull (8,192 vocab in 16 KB SRAM!)
     linear_fwd_bf16_in(G.h1_bf16, G.off_kn_in[l], G.blk_kn_in[l], G.kn_r, N, D, KN_D);
+    if (g_dec.active)
+        knowledge_decode_kernel<<<1, KN_D>>>(g_dec.hist[0], g_dec.prev_tok, g_dec.lt, g_kn_legacy,
+            g_dec.kp + (size_t)l * KN_MAX_VOCAB, g_dec.kh + (size_t)l * g_dec.T * KN_D, G.kn_r, G.kn_a_bf16, KN_D);
+    else
     knowledge_surgical_fwd_bf16_kernel<<<B, KN_D>>>(
         d_idx, G.kn_r, G.kn_a_bf16, track_stats ? G.d_recalls : NULL, B, T, KN_D, g_kn_legacy, LPOS());
     linear_fwd_bf16_in(G.kn_a_bf16, G.off_kn_out[l], G.blk_kn_out[l], G.t3, N, KN_D, D);
@@ -3176,6 +3254,125 @@ EXPORT void cosmic_gpu_sample(const uint16_t* prompt, int prompt_len, uint16_t* 
     }
     free(h_idx); free(h_log);
     g_rng = saved;
+}
+
+// ---------------------------------------------------------------------------
+// Cosmic Inference Engine: session API (begin = prefill the prompt, next = sample one token and advance).
+// ---------------------------------------------------------------------------
+static void dec_alloc(void) {
+    if (g_dec.mem) return;
+    size_t L = (size_t)G.L, D = (size_t)G.D, T = (size_t)G.T, KN = (size_t)G.KN_D;
+    CUDA_CHECK(cudaMalloc(&g_dec.mem, L * D * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&g_dec.kp, L * KN_MAX_VOCAB * sizeof(int16_t)));
+    CUDA_CHECK(cudaMalloc(&g_dec.kh, L * T * KN * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&g_dec.d_toks, 5 * sizeof(int)));
+    g_dec.T = G.T;
+}
+
+// Runs the token at position g_dec.lt through the whole model; its logits end up in G.logits row 0.
+static void dec_step(int tok) {
+    int D = G.D, blk = 256;
+    for (int k = 4; k > 0; k--) g_dec.hist[k] = g_dec.hist[k - 1];
+    g_dec.hist[0] = tok;
+    CUDA_CHECK(cudaMemcpy(g_dec.d_toks, g_dec.hist, 5 * sizeof(int), cudaMemcpyHostToDevice));
+    rbias_ensure();
+    const __nv_bfloat16* w_emb = get_w_bf16(G.off_tok_emb, G.blk_tok_emb, (size_t)G.V * D, G.w_stage_bf16);
+    const __nv_bfloat16* w_c5  = get_w_bf16(G.off_emb_conv5, G.blk_emb_conv5, (size_t)5 * D, G.w_stage2_bf16);
+    emb_decode_kernel<<<(D + blk - 1) / blk, blk>>>(g_dec.d_toks, w_emb, w_c5, G.x_cur, D, g_dec.lt);
+    for (int l = 0; l < G.L; l++) {
+        forward_layer(l, 1, 1, NULL, 0, G.t4, 0);
+        CUDA_CHECK(cudaMemcpyAsync(G.x_cur, G.t4, (size_t)D * sizeof(float), cudaMemcpyDeviceToDevice, 0));
+    }
+    rmsnorm_fwd_bf16_kernel<<<1, 128, 128 * sizeof(float)>>>(
+        G.x_cur, get_w_bf16(G.off_ln_f_w, G.blk_ln_f_w, (size_t)D, G.w_stage_bf16), G.h_final_bf16, G.inv_final, 1, D);
+    linear_fwd_bf16_in(G.h_final_bf16, G.off_lm_head, G.blk_lm_head, G.logits, 1, D, G.V);
+    g_dec.prev_tok = tok;
+    g_dec.lt++;
+}
+
+// Prefill the prompt (state afterwards = state of the training forward after those tokens).
+// Returns the number of prompt tokens consumed, or -1 if the prompt does not fit in --seq.
+EXPORT int cosmic_gpu_dec_begin(const uint16_t* prompt, int prompt_len, uint64_t seed) {
+    if (prompt_len <= 0 || prompt_len >= G.T) return -1;
+    dec_alloc();
+    g_dec.active = 1; g_dec.lt = 0; g_dec.prev_tok = -1;
+    for (int k = 0; k < 5; k++) g_dec.hist[k] = 0;
+    g_rng = ((seed ? seed : 42ULL) ^ 0x9e3779b97f4a7c15ULL) * 0xbf58476d1ce4e5b9ULL;
+    xorshift64(); xorshift64(); xorshift64();
+    for (int i = 0; i < prompt_len; i++) dec_step((int)prompt[i]);
+    return prompt_len;
+}
+
+// Copy the current next-token logits (V floats) to the host.
+EXPORT void cosmic_gpu_dec_logits(float* out) {
+    CUDA_CHECK(cudaMemcpy(out, G.logits, (size_t)G.V * sizeof(float), cudaMemcpyDeviceToHost));
+}
+
+// Sample the next token from the current logits (same rule as cosmic_gpu_sample: reserved meta tokens masked,
+// temperature softmax) and advance the state by that token. Returns -1 when the context is full.
+EXPORT int cosmic_gpu_dec_next(float temp, float rep_penalty, const uint16_t* recent, int n_recent) {
+    if (!g_dec.active || g_dec.lt >= g_dec.T) return -1;
+    int V = G.V;
+    std::vector<float> h_log((size_t)V);
+    CUDA_CHECK(cudaMemcpy(h_log.data(), G.logits, (size_t)V * sizeof(float), cudaMemcpyDeviceToHost));
+    if (rep_penalty > 1.0f && recent && n_recent > 0) { // classic repetition penalty over the recent tokens
+        for (int i = 0; i < n_recent; i++) {
+            int tk = (int)recent[i];
+            if (tk < 0 || tk >= V) continue;
+            h_log[tk] = h_log[tk] > 0.0f ? h_log[tk] / rep_penalty : h_log[tk] * rep_penalty;
+        }
+    }
+    int v_start = (V > 16) ? 8 : 0;
+    for (int v = 0; v < v_start; v++) h_log[v] = -1e30f;
+    float mx = h_log[v_start];
+    for (int v = v_start + 1; v < V; v++) if (h_log[v] > mx) mx = h_log[v];
+    float sm = 0.0f;
+    for (int v = v_start; v < V; v++) { h_log[v] = expf((h_log[v] - mx) / fmaxf(temp, 1e-4f)); sm += h_log[v]; }
+    float r = rand_uniform() * sm, cdf = 0.0f;
+    int nxt = V - 1;
+    for (int v = v_start; v < V; v++) { cdf += h_log[v]; if (r <= cdf) { nxt = v; break; } }
+    dec_step(nxt);
+    return nxt;
+}
+
+EXPORT void cosmic_gpu_dec_end(void) { g_dec.active = 0; }
+
+// Gate test: the logits of the stateful decoder after `ctx` must equal the training forward's logits at the last
+// position. Reports the max abs difference over the V logits, whether the argmax agrees, and the largest logit.
+EXPORT void cosmic_gpu_dec_check(const uint16_t* ctx, int n, float* max_abs_diff, int* argmax_equal, float* max_logit) {
+    int T = G.T, V = G.V;
+    std::vector<uint16_t> h_idx((size_t)T, 0);
+    memcpy(h_idx.data(), ctx, (size_t)n * sizeof(uint16_t));
+    int Tc = ((n + 63) / 64) * 64; if (Tc > T) Tc = T;
+    g_dec.active = 0;
+    CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx.data(), (size_t)Tc * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    forward_pass(1, Tc, G.d_idx, 0, 0);
+    std::vector<float> a((size_t)V), b((size_t)V);
+    CUDA_CHECK(cudaMemcpy(a.data(), G.logits + (size_t)(n - 1) * V, (size_t)V * sizeof(float), cudaMemcpyDeviceToHost));
+    // Noise floor: the same training forward at a different padded length (different GEMM shapes, same causal
+    // logits). MoE top-2 routing can flip between near-tied experts when the rounding changes, so this tells how
+    // much of any decoder difference is inherent to the model rather than a decoder bug.
+    {
+        int Tc2 = Tc + 64 <= T ? Tc + 64 : Tc - 64;
+        if (Tc2 >= n) {
+            CUDA_CHECK(cudaMemcpy(G.d_idx, h_idx.data(), (size_t)Tc2 * sizeof(uint16_t), cudaMemcpyHostToDevice));
+            forward_pass(1, Tc2, G.d_idx, 0, 0);
+            std::vector<float> c((size_t)V);
+            CUDA_CHECK(cudaMemcpy(c.data(), G.logits + (size_t)(n - 1) * V, (size_t)V * sizeof(float), cudaMemcpyDeviceToHost));
+            float fl = 0.0f; for (int v = 0; v < V; v++) fl = fmaxf(fl, fabsf(a[v] - c[v]));
+            printf("  [DECODE CHECK] shape noise floor (training forward at T=%d vs T=%d): max |logit diff| = %.3e\n", Tc, Tc2, fl);
+        }
+    }
+    cosmic_gpu_dec_begin(ctx, n, 1);
+    cosmic_gpu_dec_logits(b.data());
+    g_dec.active = 0;
+    float md = 0.0f, ml = 0.0f; int ia = 0, ib = 0;
+    for (int v = 0; v < V; v++) {
+        md = fmaxf(md, fabsf(a[v] - b[v])); ml = fmaxf(ml, fabsf(a[v]));
+        if (a[v] > a[ia]) ia = v;
+        if (b[v] > b[ib]) ib = v;
+    }
+    *max_abs_diff = md; *argmax_equal = (ia == ib); *max_logit = ml;
 }
 
 // ---------------------------------------------------------------------------

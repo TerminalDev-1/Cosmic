@@ -40,6 +40,12 @@ extern "C" {
         temp: f32,
         seed: u64,
     );
+    // Cosmic Inference Engine (COSMIC_ENGINE.md): stateful one-token decoding
+    pub fn cosmic_gpu_dec_begin(prompt: *const u16, prompt_len: i32, seed: u64) -> i32;
+    pub fn cosmic_gpu_dec_next(temp: f32, rep_penalty: f32, recent: *const u16, n_recent: i32) -> i32;
+    pub fn cosmic_gpu_dec_logits(out: *mut f32);
+    pub fn cosmic_gpu_dec_end();
+    pub fn cosmic_gpu_dec_check(ctx: *const u16, n: i32, max_abs_diff: *mut f32, argmax_equal: *mut i32, max_logit: *mut f32);
     pub fn cosmic_gpu_save_ckpt(path: *const std::os::raw::c_char) -> i32;
     pub fn cosmic_gpu_load_ckpt(path: *const std::os::raw::c_char) -> i32;
     pub fn cosmic_gpu_export_codebook(
