@@ -12,3 +12,4 @@ set A=--gpu --bpe --vocab 6144 --preset 1.5b --resume %C%\%1
 .\target\release\cosmic.exe %A% --aligned --batch 3 --seq 768 --eval-examples 0 ..\data\diag_drill_correct.txt ..\data\diag_drill_correct.txt 0 > %C%\csm2a_diag_correct_%2.log 2>&1
 .\target\release\cosmic.exe %A% --aligned --batch 3 --seq 768 --eval-examples 0 ..\data\diag_drill_shuffled.txt ..\data\diag_drill_shuffled.txt 0 > %C%\csm2a_diag_shuffled_%2.log 2>&1
 echo DONE> %C%\csm2a_qa_%2_done.txt
+cd /d C:\Users\User\smol_exp\cosmic

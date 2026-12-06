@@ -1,0 +1,128 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.56s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint ..\cosmic\csm2a_1p5b_r7s1.ccosmic @ step=2860
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+  [ENGINE] prompt 0: prefill 23 tokens 0.10s, generated 112 tokens in 0.25s (446.7 tok/s)
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: I'm CSM2A-1.5B, a language model built by Talmeez Ahmad. I'm the first model trained on CSM2A, the second generation of the Cosmic architecture, written from scratch in pure Rust and CUDA.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 1: prefill 29 tokens 0.06s, generated 75 tokens in 0.17s (444.6 tok/s)
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: I'm CSM2A-1.5B, part of Talmeez Ahmad's Cosmic family of models, and the first one trained on the CSM2A architecture.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 2: prefill 47 tokens 0.10s, generated 285 tokens in 0.64s (446.2 tok/s)
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: Once upon a time, there was a little girl named Amy. Amy loved to play outside in the sun. One day, she saw a big tree with a hole in it. She thought it was a good place to have fun.
+Amy showed the gift to her friend, Tom. "Look, Tom! I found a big box in the garden!" said Lucy. "Wow, that is a pretty sun!" said Lucy. They played and had lots of fun together. They had so much fun in the air and were very happy.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 3: prefill 21 tokens 0.05s, generated 325 tokens in 0.73s (446.7 tok/s)
+
+<<<COSMIC_SAMPLE 3>>>
+User: Tell me a short story.
+Assistant: Once upon a time, there was a little girl named Sue. Sue loved to play outside in the sun. One day, Sue saw a big tree with a brown wing on it. The little girl was sad because it was very sad.
+Sue asked her friend, a little bird named Sue, "Hi Sue, said Sue. I want to play with you." Sue was happy and said, "Yes, I want to play with you."
+Sue and Sue played together all day. They ran and jumped in the puddles together. They had so much fun that they had a great day.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 4: prefill 28 tokens 0.06s, generated 400 tokens in 0.90s (443.7 tok/s)
+
+<<<COSMIC_SAMPLE 4>>>
+User: Why is the sky blue during the day?
+Assistant: <think>
+Requirements: a yellow sphere (0xfacc15) the player moves with WASD and the arrow keys at 5 units/s, kept inside -8..8.
+Track held keys in a Set via keydown/keyup on window; move by speed * dt (frame-rate independent, dt capped at 0.1 s).
+Resting on the floor: y = half-height 0.7; clamp x/z with THREE.MathUtils.clamp.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createPlayer(scene) {
+  const player = new THREE.Mesh(
+    new THREE.SphereGeometry(0.75, 32, 16),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15 })
+  );
+  player.position.y = 0.7;
+  player.castShadow = true;
+  scene.add(player);
+  const keys = new Set();
+  window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));
+  window.addEventListener('keyup', (e) => keys.
+<<<COSMIC_END>>>
+  [ENGINE] prompt 5: prefill 35 tokens 0.08s, generated 42 tokens in 0.09s (450.9 tok/s)
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: ```python
+def isPalindrome(str):
+    n = len(str)
+    return str[::-1]
+```
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 6: prefill 43 tokens 0.09s, generated 60 tokens in 0.13s (449.7 tok/s)
+
+<<<COSMIC_SAMPLE 6>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: def sum_array(arr):
+    total = 0
+    for num in arr:
+        total += num
+    return total
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 7: prefill 67 tokens 0.15s, generated 86 tokens in 0.19s (446.9 tok/s)
+
+<<<COSMIC_SAMPLE 7>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Start <think>
+A with a apples.
+After receiving 14 more: 26 + 14 = 43.
+After giving away 14: 43 - 14 = 34.
+</think>
+Maya has 34 apples now.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 8: prefill 54 tokens 0.12s, generated 400 tokens in 0.90s (445.1 tok/s)
+
+<<<COSMIC_SAMPLE 8>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: 5 x sphere -> SphereGeometry(0.75, 32, 16), radius 0.75; color red -> 0xdc2626; material metallic -> MeshStandardMaterial metalness 0.6.
+Layout: row of 5 along x, spacing 1.7. Animation: static.
+Floor: resting on the floor: y = half-height 0.75.
+Look: low roughness for clear highlights and castShadow on.
+Return { balls } from spawnSpheres(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function spawnSpheres(scene) {
+  const geometry = new THREE.SphereGeometry(0.75, 32, 16);
+  const material = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.6 });
+  const balls = [];
+  for (let i = 0; i < 5; i++) {
+    const ball = new THREE.Mesh(geometry, material);
+    ball.position.set((i - 2) * 1.7, 0.75, 0);
+    ball.castShadow = true;
+    scene.add(ball);
+    balls.push
+<<<COSMIC_END>>>
