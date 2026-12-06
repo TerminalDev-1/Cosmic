@@ -37,3 +37,6 @@ Flags: `--fast-infer` (stateful decoder), `--decode-check` (equivalence gate), `
 - **Equivalence, greedy text (`--temp 0.0001`, 700 tokens):** prompt 9: identical to the old sampler over 306 tokens. Prompt 7: identical for 171 characters, then the two disagree on a near-tied template choice (`torus` vs `cube`; the prompt asked for crimson particles, both are wrong).
 - **Finding for QA:** the model's greedy answer can change with the padded length alone (a router near-tie), so single-sample bench numbers carry a noise that is not from the sampler.
 - **Not done yet:** fuse the 4-bit expert dequant into a single-token GEMV, GPU-side sampling / top-p, CUDA graph, batched prefill (prefill is still one token at a time: `~15 ms/token`, `1.2 s` for a 70-token prompt), switch the QA scripts to `--fast-infer` (needs the DLL in `smol_exp\cosmic` replaced, only possible between runs because the training process holds it).
+
+## Switched on (2026-12-06, Talmeez)
+`--infer` now uses the engine by default; `--infer-slow` is the old full-context sampler (`--fast-infer` is accepted and does nothing extra). `run_csm2a_qa.bat` / `run_csm2a_qa_v2.bat` run from `smol_exp\cosmic_dev` (new exe + DLL), so run 7's per-stage QA uses the engine. The training chain keeps using the old exe and DLL in `smol_exp\cosmic`.

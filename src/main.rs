@@ -128,7 +128,7 @@ fn fill_sft_slot(ex: &(usize, Vec<u16>), t: usize, idx_slot: &mut [u16], tgt_slo
 static TEMP_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 // Cosmic Inference Engine flags: --fast-infer (stateful decoder), --decode-check (equivalence gate on the first
 // prompt), --rep-penalty X (repetition penalty over the last 64 tokens, fast decoder only).
-static FAST_INFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FAST_INFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true); // --infer uses the Cosmic Inference Engine; --infer-slow = old full-context sampler
 static DECODE_CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static REP_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const PROMPT_SEP: &str = "<<<COSMIC_PROMPT>>>";
@@ -1098,6 +1098,9 @@ fn main() {
             i += 2;
         } else if args[i] == "--fast-infer" {
             FAST_INFER.store(true, std::sync::atomic::Ordering::Relaxed);
+            i += 1;
+        } else if args[i] == "--infer-slow" {
+            FAST_INFER.store(false, std::sync::atomic::Ordering::Relaxed);
             i += 1;
         } else if args[i] == "--decode-check" {
             DECODE_CHECK.store(true, std::sync::atomic::Ordering::Relaxed);
