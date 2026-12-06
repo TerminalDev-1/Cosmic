@@ -1,0 +1,648 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.56s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint ..\cosmic\CSM2A-1.5B-2026-12-06-1731.ccosmic @ step=4399
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+  [ENGINE] prompt 0: prefill 106 tokens 0.30s, generated 400 tokens in 0.90s (443.8 tok/s)
+
+<<<COSMIC_SAMPLE 0>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a full three js scene with a beige cartoon crate pulsing in size"
+Assistant: Requirements: 1 x box -> 1, 1, 2), half-height 1; color -> 1; beige; -> be; -> ; i; ibe; be be - ; be - 2; , 8;  - ; - ; - ; - be; be; - ; -; -; be; be; -be; e ; -; be; be; be; be; ; be ; be; be; be; be; be; be; be; be; be; be;; be be;; be be; ; be be; be be; be;; be be;;; be bebe;;;be be;;be;be bebe;;;bebe;;be;bebe;bebebe;be;;bebebe;;bebebe;be;bebe;;bebebe;bebebe;be;bebebe;be;bebebebebebe;;bebebebebe;bebebe;bebebebebebebebebe;bebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebe
+<<<COSMIC_END>>>
+  [ENGINE] prompt 1: prefill 109 tokens 0.24s, generated 400 tokens in 0.90s (443.7 tok/s)
+
+<<<COSMIC_SAMPLE 1>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"write a threejs function that makes a red neon tetrahedron resting on the ground"
+Assistant: Requirements: 1 1 ->  red red, blue, blue, red blue, red, red, blue . red / recognize the results on relative recognize red. The red red blue  red red blue  red re red re re re reblue re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re
+<<<COSMIC_END>>>
+  [ENGINE] prompt 2: prefill 115 tokens 0.25s, generated 400 tokens in 0.90s (445.2 tok/s)
+
+<<<COSMIC_SAMPLE 2>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds a lacquered violet tetrahedron spinning slowly."
+Assistant: Requirements: 1 Requirements: 1 x -> 0.8, 0.8, 0.8), half-height 0.4;  color -> 0xf43f5e;;  i; i; iraas violet ; color violet; i et; 8; i viviolet; ; iviolet; violet; vivisivi; viol; vivisivivi;vivivi;vivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivivi
+<<<COSMIC_END>>>
+  [ENGINE] prompt 3: prefill 105 tokens 0.23s, generated 400 tokens in 0.90s (444.0 tok/s)
+
+<<<COSMIC_SAMPLE 3>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Can you write JavaScript using Three.js for a charcoal crate bouncing on the floor?"
+Assistant: Requirements: 1 x box -> cosahedron, 1), half-height color -> 0x14b8a6; char; color charcoal ->; -> 0x;; material MeshStandardMaterial.
+Layout: single mesh at coat. Animation: ed y = rad/s.
+    loved + = (1 - ) * );
+   box.castShadow = .castShadow = ;
+   scene.add(box);
+  const char = charcoal(ton - ) * charcoal.
+    charcoals (- - ) * , char(char) * charcoalcharcharcharchar charcharcharchar charcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharcharchar
+<<<COSMIC_END>>>
+  [ENGINE] prompt 4: prefill 115 tokens 0.25s, generated 400 tokens in 0.90s (445.0 tok/s)
+
+<<<COSMIC_SAMPLE 4>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make 25 flat unlit silver icosahedrons in a 5x5 grid spinning slowly in three js"
+Assistant: Requirements: 25 x x icosahedron -> cool), vertices -> 0.35; color -> 0xcbd5e1;; material unlit -> cool; icosahedr; i ene6; ) unted unlit ed; unlit ed; i unlit e; i unlit e ed; unlit ecun; unlit uns; ununit ununlightun;; unlit uns unununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununun
+<<<COSMIC_END>>>
+  [ENGINE] prompt 5: prefill 117 tokens 0.26s, generated 400 tokens in 0.90s (444.8 tok/s)
+
+<<<COSMIC_SAMPLE 5>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"I need a Three.js function for twelve navy dodecahedrons arranged in a circle rotating in place."
+Assistant: Requirements: 12 x dodecahedron -> DodecahedronGeometry(0.6), vertices by navy -> 1; color x -> 0x1e3a8a; -> ; Dodecahedron -> ; DodecahedronGeometry(0.6), half-height ; -> ; ; color ->;; - -> ;; -; -; -; -; -; -; -; -; -; -;-; -;-; ; -; ; ; ; -; ; color ; -; ; ; ;--; ; ; ;; --; ;; -; ;; ;; ;; ;; ;; ;; ;;; ;;;; ;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 6: prefill 127 tokens 0.28s, generated 400 tokens in 0.90s (446.0 tok/s)
+
+<<<COSMIC_SAMPLE 6>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Make a function with three.js that creates a navy see-through glass pyramid floating above the ground spinning slowly."
+Assistant: Requirements: 1 x pyramid -> night, half-height ; -> ; -> ; ; i; i; i; i; i; i; i; i; ; i; i; i; ; i; i; ; i; i; i; i;) ; i; i; ; i; i; i; ; i ; ;; ;;) ; ;; ;; ;;; ;;; ;;;;; ;;;;;;;;;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 7: prefill 123 tokens 0.27s, generated 400 tokens in 0.90s (444.8 tok/s)
+
+<<<COSMIC_SAMPLE 7>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"I need a Three.js function for 5 glossy plastic orange octahedrons in a row with a breathing scale animation."
+Assistant: Requirements: 5 x -> OctahedronGeometry(1, 1, 1), half-height 1; color -> orange ; rose color -> 0xf43f5e; material glossy -> rose ; glossy -> rose  orange -> 1; rose -> ; row -> ; row-); -lo; rose glossy - ; row - rose lo; rose 1 - rose  - rose-loro; rose -rose row -rose-rorow -ro-ro-roro-roro-ro-ro-ro-ro-roro-roro-roro-rororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororo
+<<<COSMIC_END>>>
+  [ENGINE] prompt 8: prefill 126 tokens 0.28s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 8>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a full Three.js scene with a 4 by 4 grid of maroon wireframe tetrahedrons bobbing up and down."
+Assistant: Requirements: 16 x x -> > 0.42, 0.7, 0.7), half-height color maroon -> 0x7f1d1d; ; color maroon -> 0x7f1d1d;; wireon -> ; i  maroon - color ; -> ; ;  maram;  maroon - ; - ; ; color ma; - ma/ -   maro; wi;  ma)  ma make wi ma ma make  maroon  ma make ma ma maro make ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma
+<<<COSMIC_END>>>
+  [ENGINE] prompt 9: prefill 137 tokens 0.30s, generated 400 tokens in 0.90s (444.6 tok/s)
+
+<<<COSMIC_SAMPLE 9>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a whole Three.js module from scratch that displays eight coral car-paint tetrahedrons arranged in a circle pulsing in size."
+Assistant: Requirements: 8 -> 0.8, 0.8 0.8, 0.8), half-height color color -> 0xfbbf24; material -> 0.8.
+    -> color -> 0xfbbf24; material cartoon -> .
+    const - 0.8 = 0.8; 0.8.
+   const dodey = 0.8 0.8; 0.8 0.8; color light 0.8; color ->0.8; 0.83; color 0.8; color 0.8 0.8 0.80.8 -0.80.80.8 0.8;0.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.8
+<<<COSMIC_END>>>
+  [ENGINE] prompt 10: prefill 131 tokens 0.29s, generated 400 tokens in 0.90s (444.1 tok/s)
+
+<<<COSMIC_SAMPLE 10>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a Three.js function that adds 5 see-through glass indigo balls arranged in a circle bobbing up and down to the scene."
+Assistant: Requirements: 5 x x -> 0.5, 1, 1, 1), half-height ; 0.5; color color -> 0x6366f1;; ; -e -> 0x;; ; g; -e; ; -; ; ; ; ; ; ; ;e ; ; ) ; ; ; ; color ; ; ;; ; ; ;; ) ; ;;; ;; ;; ;; ;; ;;; ;;; ;;; ;;; ;;; ;;;; ;;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 11: prefill 108 tokens 0.24s, generated 400 tokens in 0.90s (444.6 tok/s)
+
+<<<COSMIC_SAMPLE 11>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a full three js scene with a glossy plastic black box circling the origin"
+Assistant: Requirements: 1 1 x box -> 0.6, 0.6, 0.8), half-height 0.6; color black ->; 0.6; black -; -loblack; black1111; -black 1111;; blblackblack blblack1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+<<<COSMIC_END>>>
+  [ENGINE] prompt 12: prefill 120 tokens 0.26s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 12>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Build a standalone Three.js page script: 12 matte black pyramids arranged in a circle pulsing in size."
+Assistant: Requirements: 12 x pyramid -> 12, 0.8, 4) (4 -> 0.88, 1.2), half-height 0.8; color pink -> eyes.
+</think>
+   <meta - pyramid; blend -> blend on -> 2; black pink -> eyear.
+</think>
+  /static of blend on -> blend blend  - blend blending - down blend - blend blending blend blend e - eblend blendblend blend blendblendblendblend  blblendblblendblblblendblblblblendblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblblbl
+<<<COSMIC_END>>>
+  [ENGINE] prompt 13: prefill 118 tokens 0.26s, generated 400 tokens in 0.90s (444.5 tok/s)
+
+<<<COSMIC_SAMPLE 13>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a full Three.js scene with a 4 by 3 grid of indigo flat unlit cubes pulsing in size."
+Assistant: Requirements: 12 x cube -> 0.56, 0.56, 0.56), half-height color -> 0x11111111 color -> 0x11111111 un11 orange  0.56 - 1111 - 111111 1111 111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+<<<COSMIC_END>>>
+  [ENGINE] prompt 14: prefill 122 tokens 0.27s, generated 400 tokens in 0.90s (443.7 tok/s)
+
+<<<COSMIC_SAMPLE 14>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds 15 emissive magenta boxes in a 3x5 grid tumbling on two axes."
+Assistant: Requirements: 15 x box -> 0.42, 0.98, 0.98), half-height 0.49; 0.49; 0.49 mage -> 0x7e7d1; material  mlass 0.4; 0.4 material 0.49 - 0.49 0.40.4 0.49 0.40.4 0.40.49 0.49 0.40.4 0.40.4 0.40.40.4 0.40.4 0.40.4 0.40.4 0.40.40.40.40.4 0.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.40.4
+<<<COSMIC_END>>>
+  [ENGINE] prompt 15: prefill 123 tokens 0.27s, generated 400 tokens in 0.90s (444.6 tok/s)
+
+<<<COSMIC_SAMPLE 15>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Code a reusable Three.js function: 9 clearcoated turquoise octahedrons in a 3x3 grid rippling like a wave."
+Assistant: Requirements: 9 x x -> cosahedron cosahedron 0.8), vertices + turquoise -> cool; -> octahedr42d4; ; icosahedroon -> coat; vertices  -> of; -> ; i; i; i; i; i; i; i; i) { {tur turquo;; icoi; i as i; i ;i; i; i) { i; i; i; i i; i; i i; i; i; itur i i ; i; i i ; i i ; i i + i i + i /  * 0.5, i i i i  + 0.5; i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i ii i i ii i i i ii ii i i ii i iii i iii ii ii iii ii iiii iii iiiiii iiii iiiii iiiiiiiiiii
+<<<COSMIC_END>>>
+  [ENGINE] prompt 16: prefill 122 tokens 0.27s, generated 117 tokens in 0.26s (442.8 tok/s)
+
+<<<COSMIC_SAMPLE 16>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"write a threejs function that makes four clearcoated donuts side by side in a line with a color-cycling animation"
+Assistant: Requirements: 4 x -> cosahedr, 1.2, 1.2, 1.2), base -> 0x, 1.1; color color - -> 0x00e5ff; material lossy -> .
+</think>
+  has slows left i/ slow;/2 * anse i noring the ice * ing .
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 17: prefill 139 tokens 0.31s, generated 400 tokens in 0.90s (444.4 tok/s)
+
+<<<COSMIC_SAMPLE 17>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a whole Three.js module from scratch that displays ten navy wireframe pills placed around a circle hovering and gently bobbing."
+Assistant: Requirements: 10 x capsule -> 0.8, 0.8, 0.8), half-height 0.8; color color navy ->1e; 0.8; i; i, ) }
+n  ; ; color navy ; ; color n ; ; on ; ; color ; ) ; ; color ;; color ;;;  ;;; ;;color ;; ;; ;;;; ;;;; ;; ;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 18: prefill 129 tokens 0.29s, generated 400 tokens in 0.91s (440.7 tok/s)
+
+<<<COSMIC_SAMPLE 18>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Build a standalone Three.js page script: 9 diamonds with color #c337f5 in a 3x3 grid hovering and gently bobbing."
+Assistant: Requirements: 9 x octahedron -> 0.7), vertices (half-height 0.7; color #c99fd3  ) + plus -> 0x3b82f6; material MeshStandardMaterial.
+Layout: 3 3 grid a grid, . Animation: bob: y = + sin(t * + (x * + z) * ) * .
+   center center y = 0.7; size y + = / keeps still kes * dt;
+bob centuries center y = 0.7; cold capsule stays on capsules;{
+    capsules,color);
+   capapacity = capacity + = 1.5;
+   capapi(scene);
+capscacity = capacity capacity + stays 3 + cap capacity * 3 + caps; capap3 capap;cs3; cCap capacity 3 capacity capacity * capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity
+<<<COSMIC_END>>>
+  [ENGINE] prompt 19: prefill 135 tokens 0.30s, generated 400 tokens in 0.90s (445.5 tok/s)
+
+<<<COSMIC_SAMPLE 19>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Give me a Three.js snippet that creates four beige chrome-like cones lined up along the x-axis hovering and gently bobbing."
+Assistant: Requirements:                                                                                                                                                                                                                                                                                                                                                                                                          
+<<<COSMIC_END>>>
+  [ENGINE] prompt 20: prefill 115 tokens 0.26s, generated 182 tokens in 0.41s (442.8 tok/s)
+
+<<<COSMIC_SAMPLE 20>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds a blue unlit orb hovering in the air spinning slowly."
+Assistant: Requirements: 1  x sphere -> 1, 1, 1 x 0.7), half-height 0.7; color blue -> 0x3b82f6; material glossy -> on -> MeshPhongMaterial.
+Layout: single mesh at along x, y at 0.7 at 0.7. Animation: rotated rad/s.
+    scene.add(s:  material = 0.7.
+   sink: "an 0.7, 0.7, 0.7); rotates at rad/s.
+split on rotated rad/s.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 21: prefill 131 tokens 0.29s, generated 400 tokens in 0.90s (442.5 tok/s)
+
+<<<COSMIC_SAMPLE 21>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds 16 white toon-shaded dodecahedrons in a 4x4 grid tumbling on two axes."
+Assistant: Requirements: 16 x -> x ap -> 0.28, 0.98, 16), half-height -> 0.28; color white -> 0xffffff;; material cartoon -> ; at; ffffff -> ; i; it; - yel PhysicalMaterial *; i i nto + eat 0.9/2 * + = 2; i: i  white -> "ffffff; material (i n - open-s - "+ *n- * "* Pick- * - " * - 9; : Pick-les - - PhysicalMaterial *e: "Pat, "ffffff: low x (i/ - non-s -> -ffffff PI/2-PhysicalMaterial *n-> ffffff * - ffffff: Pape: Pi-Pick-PI/2 -> ffffff PI/2 n-> PI/2; 
+   -PI/2 on -> PI/2 ffffff-PhysicalMaterial (PI/2-PI/2 -> PP-PI/2P/2-PP-Pat-2P-P-2P-2P-2PP-PPI/-2PP-P
+<<<COSMIC_END>>>
+  [ENGINE] prompt 22: prefill 108 tokens 0.24s, generated 154 tokens in 0.35s (441.5 tok/s)
+
+<<<COSMIC_SAMPLE 22>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a 4 by 4 grid of crystals with a color-cycling animation in three js"
+Assistant: Requirements: 16 x octahedron -> 0.7), vertices color -> 0xcbd5e1; color -> 0xf97316;; material glossy -> ; metalness at rad/s.
+Layout: 4 4 x grid, spacing a. Animation: -    on y at rad/s.
+Layout: 4 x any (half-y x (y from 0 ) * + sin(t * ) * .
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 23: prefill 126 tokens 0.28s, generated 400 tokens in 0.90s (444.8 tok/s)
+
+<<<COSMIC_SAMPLE 23>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a complete Three.js ES module that renders 20 unlit orbs with color #2ef5ae randomly placed around the scene."
+Assistant: Requirements: 20 x sphere x sphere 0.6, 2), color color -> 0xec4899, ; color -> 0xf97316; material       or 0.6.  x color            , 1.8, color color x -> 0xec4899;; unat-> at; color ->; -right; ir; color to y ; unlit color /y ;esram; to unlit s; color elo s; es/lo / / es;; un: unus r; : unlit ; : un; un; unt; unLight unl; ; unLight un; un; un; un; un; un; ; unun; ; unun; un; ; un; ; un; unun; un; ; un;; un; unun;; ununun;; unun;; unun;; unun;; ; ununun;; unun;unun;; unun;unun;; unun;unun;;; unununun;;; ununun;unununun;;; ununununun;unun;;unununununununununununununununununununununununununununununununununununun
+<<<COSMIC_END>>>
+  [ENGINE] prompt 24: prefill 114 tokens 0.25s, generated 400 tokens in 0.90s (445.7 tok/s)
+
+<<<COSMIC_SAMPLE 24>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"write a threejs function that makes a wireframe orb with color #64b570 bouncing on the floor"
+Assistant: Requirements: 1 x sphere -> 1, 1, 1 x 1, 1 1); x -> 1` , 11.
+      x  else: 6 1 -> 1 1 + 1.
+         1, 1 1 s - 1 / 1 x 1
+     1 ; 1 x - 1, 1 1 1 1 1 ; x x 1 -1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 11 11 1 11 1 1 11 1 11 1 11 1 11 1 11 1 11 1 11 1 11 1 11 1 11 1 11 1 11 1 11 111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+<<<COSMIC_END>>>
+  [ENGINE] prompt 25: prefill 111 tokens 0.25s, generated 400 tokens in 0.90s (445.4 tok/s)
+
+<<<COSMIC_SAMPLE 25>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"I need a Three.js function for a glossy gray icosahedron that grows and shrinks."
+Assistant: Requirements: 1 x gem -> IcosahedronGeometry(0.8), half-height 0.6; color gold -> 0.8; gray ; -> ; g6ba; gray ; -6ba ; gray;  -g; gold - ; ; ggold ; ; g; ge ; gg; ; gg; g; ; ; gg; ; gg; ; ; gg; ; ; gg; gg;; ; ; gg; ; ; ggg; ; ;; gg; ; ;; gg; ;; gg;; gg;; ggg;; ;; ggg;; gg; gg;g; gg;;;;;ggg;; ggg;; ggg;g;; gg;g;gg;gg;gg;gg;gg;ggg;gg;gggg;gg;gg;ggggg;gg;ggggg;ggg;gggg;gggggg;gggg;ggggggg;ggggggggggggggggggggggggg;ggggggggggggggggggggggggggggggggggggggg
+<<<COSMIC_END>>>
+  [ENGINE] prompt 26: prefill 125 tokens 0.28s, generated 400 tokens in 0.90s (444.9 tok/s)
+
+<<<COSMIC_SAMPLE 26>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Code a reusable Three.js function: six flat unlit columns scattered randomly on the ground with a color-cycling animation."
+Assistant: Requirements: 6 x x -> > 0.8, 1.6, 1.6), half-height 0.8; color  -> 0.8; unp ->; unlit ->; un; -> un; unit; unit -;un; unun; unun);; ununun; ununununununun; unun; unununun; unununun;unun; unununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununun
+<<<COSMIC_END>>>
+  [ENGINE] prompt 27: prefill 125 tokens 0.28s, generated 400 tokens in 0.90s (446.1 tok/s)
+
+<<<COSMIC_SAMPLE 27>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Can you write JavaScript using Three.js for a 5 by 5 grid of cel-shaded pills cycling through rainbow colors?"
+Assistant: Requirements: 25 x x -> 0.28, 0.98, 32), half-height color color -> 0xfbbf24;; cartoon -> broa; ; color oxy  -> ; ; unlit y -> ; ; cart; cartoon ; i; ) { y a at a { ; car paint (a; - color -; -; ) -; color ; color y; ; color ;-e; ; color ;y to  color 9; ;car; car; ; ; ; ) y color ;; ; ; ; car;; ; ;; color ;; color ;;; ;;; ;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 28: prefill 130 tokens 0.29s, generated 78 tokens in 0.18s (442.8 tok/s)
+
+<<<COSMIC_SAMPLE 28>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a full Three.js scene with a see-through glass tetrahedron with color #7e082c tumbling on two axes."
+Assistant: Requirements: 1 x x  1, 1, 2), half-height 1; color -> 0x2d4bf; material glossy -> on 1.1.
+Layout: single mesh at rad/s.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 29: prefill 129 tokens 0.29s, generated 77 tokens in 0.17s (440.0 tok/s)
+
+<<<COSMIC_SAMPLE 29>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a 3 by 3 grid of wireframe dodecahedrons with color #49c34e that grow and shrink in three js"
+Assistant: Requirements: 9 x capsule -> 0.35), vertices (36; color coal -> 0x374151; material wireframe -> wireframe -> will .
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 30: prefill 139 tokens 0.31s, generated 204 tokens in 0.46s (443.3 tok/s)
+
+<<<COSMIC_SAMPLE 30>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"In Three.js, how do I make 12 purple glowing pills placed around a circle bouncing on the floor? Give me a function I can call with my scene."
+Assistant: Requirements: 12 x capsule -> 0.8, 0.84, 0.8), half-height 2+0.2 = ; color x -> ; color -> 0xf97316;; material   -> ; glowing  -> ; MeshStandardMaterial.
+Layout: circle circle. circleAnimation: on the light.
+    circle.ed: Animation: on y = rad/s.
+      sin(t * ) * 0.9.
+    a855f7a855f7 += 0.9.
+    [);
+   capsules.push(cth.random() - - 0.8);
+  }
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 31: prefill 112 tokens 0.25s, generated 400 tokens in 0.90s (445.2 tok/s)
+
+<<<COSMIC_SAMPLE 31>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Can you write JavaScript using Three.js for a teal wireframe pyramid hovering in the air?"
+Assistant: Requirements: 1 x pyramid -> 1, 1, s2) at (4 y = -> 1), half-height 1; color teal x -> 1; te; teal teal te;; te14b8a6te te14b8a6; tetete;tetetete14b8a6;tetetetetetetete;tetete14b8a6tetetetetetetetetetetetetetetetetetetetetetetetetetetetetetete14b8a6tetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetete
+<<<COSMIC_END>>>
+  [ENGINE] prompt 32: prefill 135 tokens 0.30s, generated 400 tokens in 0.90s (445.0 tok/s)
+
+<<<COSMIC_SAMPLE 32>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Give me a Three.js snippet that creates 12 cel-shaded dodecahedrons randomly placed around the scene that slowly change color over time."
+Assistant: Requirements: 12 x dodecahedron -> DodecahedronGeometry(0.5), vertices color -> 0xcbd5e1; vertices color -> 0xcbd5e1;; material cartoon -> ; ocartoon -> ; oglossy -> ; lighton lo; -> ; i; i; i) { cap y / + * lo; ; - : x/2 y = ; light on / ;: capsuley * center at ; / : cap on * // ;e re; : e//  ; : capy / c re/ rect) * on center; / resize: center on / / ->  rect, : on cap/ rec:; / rec re re/ reston on // re reon res.: c re: cent re / re reon: reon/ re/ re/ re/ re/ re reon/ re/ re reon on  re re/ re reon re re/ re reon re reon re re reon re re/ re re re re reon re re re re re reon re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re
+<<<COSMIC_END>>>
+  [ENGINE] prompt 33: prefill 115 tokens 0.26s, generated 400 tokens in 0.90s (444.1 tok/s)
+
+<<<COSMIC_SAMPLE 33>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds a glossy knot with color #2ce9ae spinning slowly."
+Assistant: Requirements: 1 x x torus torus -> 1, 1, 1), half-height 0.7; color x -> 0xffffff;; glossy -> ; material glossy -> ; unlit -> ; glossy -> ; .
+Layout: single mesh at origin. Animation: y =  + sin(t * ) * .
+    sin(t * ) * .
+   -<1: 1 + 1; n keeps -> 1: y 1; unlit-size: 1 1 - 0.05 - - 2); <-> 1;
+   -> -PI; s; sins -> ; lights thane ; -> ; -> ; ; ) -s; ; o; ; Light -; ; ; ) -; ; ; ; ; ; ; ; ; ; ; ;; ;) ;; ;; ;; ;; ;; ;;; ;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 34: prefill 127 tokens 0.28s, generated 106 tokens in 0.24s (443.9 tok/s)
+
+<<<COSMIC_SAMPLE 34>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Build a standalone Three.js page script: a 4 by 3 grid of peach wireframe pyramids bouncing like a ball."
+Assistant: Requirements: 12 x pyramid ->  peach -> 6;  pink -> pick; lights + * each will  * will be each by use  -  pulping on * will  ** p per peace.
+</think>
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 35: prefill 109 tokens 0.24s, generated 222 tokens in 0.50s (445.0 tok/s)
+
+<<<COSMIC_SAMPLE 35>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"I need a Three.js function for 15 glossy brown torus knots spread out at random positions."
+Assistant: Requirements: 15 x x torus -> 1.2, 1.2, 1.2), half-height 0.6; color x -> brown -> 0x92400e;; lightqu -> at ;  -> ; BasicMaterial ; -> BasicMaterial ; y loBMaterial.
+     esays B-2 on rad/s.
+     out: y = -> 1.6 + * sin(t ) * * 0.5.
+     sin(t * ) * 0.6.
+    loor: 1 lights + on + = 11.d keeps / sin(t * ) * 1.8.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 36: prefill 114 tokens 0.25s, generated 400 tokens in 0.90s (445.5 tok/s)
+
+<<<COSMIC_SAMPLE 36>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a complete Three.js ES module that renders a metallic column with a color-cycling animation."
+Assistant: Requirements: 1 x cylinder -> 0.6, 1.4, 1.4), half-height 0.6; color }); color -> 0xf97316;; metal -> ; metal; metal; -i; i; i; i; ; color metal; color -;;; metal; metal ;) metal ; metal; ; metal; ; ; ; ; i;; ; ; ; ; ;; ; ;; ;; ;;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 37: prefill 131 tokens 0.29s, generated 400 tokens in 0.90s (444.4 tok/s)
+
+<<<COSMIC_SAMPLE 37>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"In Three.js, how do I make 9 wireframe yellow tori in a 3x3 grid? Give me a function I can call with my scene."
+Assistant: Requirements: 9 x   -> x cosahedron -> Icosahedrfc; icosahedron ), vertices   -> ; i; i /cosahedr; icosahedr) {
+     const e =  "y; snow " ";" i / cool of sa; i /  untiflow; i i //    slow; i; i// / <; ; i// / ;/ ;/ / / / / ;/;
+</us/ / / / / ;/ / / ;
+<// / / 
+ / / / / / / / / / / / 
+  / / / / / / / / / / / / / / / / / / / / / / / / / / / / // / / // / // // // //<////// // /// /// / // // // /// //3/ /// // // // // // // // // // // // /// // // //
+<<<COSMIC_END>>>
+  [ENGINE] prompt 38: prefill 146 tokens 0.32s, generated 400 tokens in 0.90s (443.4 tok/s)
+
+<<<COSMIC_SAMPLE 38>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Give me a complete three.js program (scene, camera, renderer, loop) showing a 5 by 5 grid of coral cartoon knots that spin around the y-axis."
+Assistant: Requirements: 25 x torus torus -> 0.77, 0.13, 32), half-height 0.77; color color  -> 0x11111111;; carcarton -> i; cartoon -> ; cartoon -> ; unlit cartoonMaterial.
+; cartoon -cartoon cartoon cartoon cartcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcar
+<<<COSMIC_END>>>
+  [ENGINE] prompt 39: prefill 135 tokens 0.30s, generated 400 tokens in 0.90s (443.3 tok/s)
+
+<<<COSMIC_SAMPLE 39>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds eight sky blue metallic tetrahedrons in a ring around the center tumbling on two axes."
+Assistant: Requirements: 8  x tetrahedron -> 0.68, 0.6), half-height 0.6; color color  -> 0xfbbf24;; metal; metal - -> ; metal; metal metal; color -> ;; metal; metal; metal; metal; metal; metal//metal/;/;; metal metal; metal//;; metal//;; metal metal// ;/;; metal metal//;/;; metal metal ;metal/;/;metalmetal  metal; metal  ;/; metal ;metal metal ;/; metal metal ;/;metal ; metal; metal; metal; metal; metal; metal; metal;; metalmetal;; metalmetal;;;metal;;metal;;metalmetal;metal;metal;metal;;metal;;metal;;metalmetal;;;metalmetal;;;metal;metal;;;metalmetal;;metal;metal;;;metalmetal;;metal;metal;;metalmetal;;;metalmetal;metal;;;metalmetal;;;metalmetal;;metal;;metalmetal;;metal;metal;;;metalmetal;;metal;;metal;;metalmetal;;;metalmetal;;;metalmetal;;;metalmetal;;;metalmetal;;metal;metal;metalmetal;;;metalmetal;;metal;;metalmetal;;metalmetal;;;;metalmetal;metal;;metal;;metalmetal;;metalmetal;;metal;metal;;metal;metal;metal;metal;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 40: prefill 114 tokens 0.25s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 40>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"write a threejs function that makes a glowing column with color #668ada bobbing up and down"
+Assistant: Requirements: 1 x x capsule -> 0.5, 1, 1, 1), half-height ; color -> 0xff6b4a; material MeshStandardMaterial.
+     color -> 1e3a8a; color -> 1.
+   );
+   // Inside the  mesh;, 1 + n/2 = n; y - - 1; / nor n + -> ; i; i; color /n n ; // use ;); color ++; - ; ; th); color  ; ; ); }
+  ;; ; }
+}
+;; ; ; ;; ; ; ; ; ; ;; ;; ;;; ;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 41: prefill 130 tokens 0.29s, generated 400 tokens in 0.90s (444.8 tok/s)
+
+<<<COSMIC_SAMPLE 41>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Give me a Three.js snippet that creates 15 glossy plastic cobalt bricks spread out at random positions bouncing like a ball."
+Assistant: Requirements: 15 x x -> box , 1, 1), half-height 1; x -> 1; count; -> 1; lo; -> ; ; ) //2; lo; ; -> ; ; ; ; ; is; ; ; ; ; ; ) ; ; ; ; ; ; ;; ;; ;; ;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 42: prefill 122 tokens 0.27s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 42>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Build a standalone Three.js page script: 8 red cel-shaded spheres in a ring around the center that bounce."
+Assistant: Requirements: 1 x sphere -> , 1.4, 1.4), half-height 0.7; color red ->  red -> blue, red blue, red yel/ reblue.
+</think>
+ re red on y = re.resh:  reblue.
+ re report reblued blue / re reblue, re reblue re reblue re re re re re reblue re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re re
+<<<COSMIC_END>>>
+  [ENGINE] prompt 43: prefill 126 tokens 0.28s, generated 84 tokens in 0.19s (441.8 tok/s)
+
+<<<COSMIC_SAMPLE 43>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a whole Three.js module from scratch that displays a flat unlit lime cylinder that floats up and down."
+Assistant: Requirements: 1 x cylinder cylinder -> 0.5, 1, 1.8, lun), half-height 0.5; color -> 0x11111111; unlime color -> 0x84cc16; material unlit unlit -> bob.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 44: prefill 129 tokens 0.29s, generated 400 tokens in 0.90s (443.6 tok/s)
+
+<<<COSMIC_SAMPLE 44>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Code a reusable Three.js function: 3 magenta lacquered cylinders lined up along the x-axis that tumble in the air."
+Assistant: Requirements:  x   -> eGeometry(0.6, 1, 32), half-height ; color magenta -> 0xd946ef; material car paint -> color maga -> d946ef.
+     since ed y - 1; material  material  - saint -> d946ef d946ef  -     material /  d946ef sin(; - material   maga-d946ef  match   match -  material -  material - d946ef  mat material  - sa material mat material     -   mat material mat mat mat mat mat mat   m mat m mat m mat m mat m m m mat m m mat m mat m m m m mat m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m m
+<<<COSMIC_END>>>
+  [ENGINE] prompt 45: prefill 149 tokens 0.33s, generated 177 tokens in 0.40s (444.9 tok/s)
+
+<<<COSMIC_SAMPLE 45>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Using Three.js, write a helper that sets up 12 car-paint indigo cubes in a 3x4 grid rippling like a wave. Return an update(t) function if it animates."
+Assistant: <think>
+    const s = new Array(count * = 0.7 for a erog - ; it that lizes = kea center -> 1.
+</think>
+   slow the of cars on normalized carrots, size lights and  of radius a (touching - ) * speed by y speed slice to - a  1.5 + (s - a) * speed sin(t *  c) * .
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 46: prefill 141 tokens 0.31s, generated 400 tokens in 0.90s (443.8 tok/s)
+
+<<<COSMIC_SAMPLE 46>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Show me Three.js code that adds 9 flat unlit cones with color #254ac1 in a 3x3 grid that grow and shrink to an existing scene."
+Assistant: Requirements: 9 x x x cone -> 0.28, 0.98, 32), half-height 0.7; color olive -> 0x65a30d;; color  ;  -     ; color  color  paint -> ;; -e;  un;  y color   e -; ; ; <y y ; e light r; color ; ; uny ; to color  rey ;; ) unlight ;; r//s.
+     un;; un; light ;light; light ;; ;//; light  light;; light light; light; lightlight; light; lightlight;; lightlightlight;; lightlight lightlight lightlight lightlight lightlightlight light) lightlight lightlight light.light + lightlightlight + lightlight light.lightlightlightlight lightlight lightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlightlight
+<<<COSMIC_END>>>
+  [ENGINE] prompt 47: prefill 138 tokens 0.31s, generated 400 tokens in 0.90s (444.5 tok/s)
+
+<<<COSMIC_SAMPLE 47>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a Three.js function that adds 7 car-paint spheres with color #ed4b0c lined up along the x-axis pulsing in size to the scene."
+Assistant: Requirements: 7 x -> 0.6, 1.4, 1.4), half-height ; color -> 0xec4899; material cartoon -> > 0.6;.
+</think>
+  has tml of non-cartoon of at cartoon -> cartoon on -> 0.6), half-height 0.6;  material - cartoon -> 0.6; -0.6 cartoon - cartoon -cartoonMaterial; cartooncarcarcarcarcartcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcarcar
+<<<COSMIC_END>>>
+  [ENGINE] prompt 48: prefill 121 tokens 0.27s, generated 400 tokens in 0.90s (444.5 tok/s)
+
+<<<COSMIC_SAMPLE 48>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a whole Three.js module from scratch that displays a torus knot that slowly change color over time."
+Assistant: Requirements: 1  torus torus torus (TorusGeometry(0.9, 0.12, 16, 0.13), half-height 0.5), base color -> 0x111111, 0.98, 0.1), half-height 0.5; color -> 0x11111111 0.5 color 1111 -1111 111111 111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+<<<COSMIC_END>>>
+  [ENGINE] prompt 49: prefill 123 tokens 0.27s, generated 166 tokens in 0.37s (444.6 tok/s)
+
+<<<COSMIC_SAMPLE 49>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a full three js scene with twelve matte brown tori placed around a circle hovering and gently bobbing"
+Assistant: Requirements: 12 x torus -> BoxGeometry(1.6, 1.6, 1.6, 1.6), half-> color brown 9; -> 0x92400e; material cartoon -> car paint -> 1.
+    hxed /2 with y = - * 1.2 + = 5.
+    scene.add(nebor: y   bulbing (half-1.6 + * ) * ).
+</think>
+  // Output:  non y = ;
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 50: prefill 107 tokens 0.24s, generated 400 tokens in 0.90s (444.3 tok/s)
+
+<<<COSMIC_SAMPLE 50>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a full three js scene with an orange unlit tetrahedron pulsing in size"
+Assistant: Requirements: 1 x tetrahedron -> et, 1), half-height 0.5; color color orange -> 0xf97316;orange  -> 1;orange orange orange.
+orangeorangeorange orange -orange.orangeorangeorangeorangeorangeorangeorangeorangeorange orangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorangeorange
+<<<COSMIC_END>>>
+  [ENGINE] prompt 51: prefill 127 tokens 0.28s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 51>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a whole Three.js module from scratch that displays an emissive white tetrahedron that floats up and down."
+Assistant: Requirements: 1 x tetrahedron -> 0.8, 0.8), half-height 0.8; color white -> 0.4; ; i; i<e ffffff eat ; icool; i < and ffffff; i < white; i < size; color a i ); i ; i ; i i; i ; i; i; i; i; i; i; i; i i; i; i; i i  + + + ; i; i i ; i i ;i; i i  i ; i i; i i i + /i + + ;i i i + ;i i i i i i + i i i ;i;i i i i i i i i i i i  i i i, 0.5i i); ii i i i i i i i i i ii i i i i i i i i ii ii i ii ii iii iii iii iiii iii iiiiiii iiiiiiii iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii
+<<<COSMIC_END>>>
+  [ENGINE] prompt 52: prefill 138 tokens 0.31s, generated 400 tokens in 0.90s (444.1 tok/s)
+
+<<<COSMIC_SAMPLE 52>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a whole Three.js module from scratch that displays a flat unlit box with color #aba412 hovering in the air spinning slowly."
+Assistant: Requirements: 1 x  -> 0.8, 0.8, 0.8), half-height 0.4; color  -> 0x11111111; un; unlit -> 1111; material unlit 11 -> 1111111111; material unlit 11 1111 1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+<<<COSMIC_END>>>
+  [ENGINE] prompt 53: prefill 150 tokens 0.33s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 53>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Give me a complete three.js program (scene, camera, renderer, loop) showing 20 glowing boxes with color #4a5249 scattered randomly on the ground that tumble in the air."
+Assistant: Requirements: 20 x -> 20, 20, 8), half-height *0.49; color -> 0xa855f7; material glowing -> glowing; MeshStandardMaterial.
+Layout: 20 20, 20 glowing a. 20 20 x rotated 20 rots, y 20 20  20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 2020 20 20 2020202020,20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020
+<<<COSMIC_END>>>
+  [ENGINE] prompt 54: prefill 124 tokens 0.28s, generated 87 tokens in 0.20s (442.1 tok/s)
+
+<<<COSMIC_SAMPLE 54>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Can you write JavaScript using Three.js for a shiny plastic white knot rotating on both the x and y axes?"
+Assistant: Requirements: 1 x x torus knot -> 1, 1, 1), half-height 0.5; color x -> 0xffffff; material glossy -> glossy toon -> > 1.
+    ); x 1.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 55: prefill 122 tokens 0.27s, generated 400 tokens in 0.90s (443.5 tok/s)
+
+<<<COSMIC_SAMPLE 55>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a Three.js function that adds a flat matte pill with color #af1741 circling the origin to the scene."
+Assistant: Requirements: 1 x x cosahedron -> 0.8), half-height ; color rose -> 0xf43f5e; material car paint -> 0.8.
+    const angle = ; radius * 0.8 + * 0.8 = al; i color  color -> 0xf97316;; material  - secone -> a.
+    radius color: 0.8; color ->; material car paint -> ; -> .
+   const angle =  colors i color -> ; material material color -   .
+    : low - color: 0.8, color: 0.8, 0.8 - .  -> 0.8.
+     0.8);
+   0.80.8; color }
+ mi-> 0.8 0.8; -> 0.8; material Lamberto 0.8 0.8 - 0.8) *0.8. 0.8 0.8 0.8; 0.8 0.80.8 0.8; 0.8 0.80.8 0.80.8 0.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.80.8
+<<<COSMIC_END>>>
+  [ENGINE] prompt 56: prefill 128 tokens 0.28s, generated 400 tokens in 0.90s (444.0 tok/s)
+
+<<<COSMIC_SAMPLE 56>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Show me Three.js code that adds a teal glass knot moving in a circle around the middle to an existing scene."
+Assistant: Requirements: 1 x torus   knot teal (0x14b8a6, 0.98, 32), half-height 1; color teal -> 0x14b8a6;; te14b8a6 teal ;te; tete;te;te;tete;tete;tete;te;tete;tetetetetetete;tetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetetete
+<<<COSMIC_END>>>
+  [ENGINE] prompt 57: prefill 120 tokens 0.27s, generated 400 tokens in 0.90s (445.1 tok/s)
+
+<<<COSMIC_SAMPLE 57>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a full three js scene with 20 wireframe pyramids in a 4x5 grid with a color-cycling animation"
+Assistant: Requirements: 20 x pyramid -> ConeGeometry(0.42, 1.12, 4) half-height color color -> 0x11111111; color plow ->; material will color -> 1.
+</think>
+  hue; material will  will allow h will use 1.
+   will <think will will allow wise wilse will within wide within within wifram wire wilwise wiwise wiwiwiram wiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwiwi
+<<<COSMIC_END>>>
+  [ENGINE] prompt 58: prefill 112 tokens 0.25s, generated 400 tokens in 0.90s (445.0 tok/s)
+
+<<<COSMIC_SAMPLE 58>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Build a standalone Three.js page script: a lacquered ring cycling through rainbow colors."
+Assistant: Requirements: 1 x -> 0.8, 0.8, 0.8), half-height 0.8; color -> 0x2d4bf;; color : 2 car paint -> at; car paint -> 0.8; car paint -> 0.8; color -> ; col; -; -  - 0.8; car paint -int -; ; color  color  ;  color -> ; ; -right ;;  color ;  color  color ; ; color ;  color ; color ;car  ;car  p;; color ;car  p;;; color p;;; color py;; ;e ;color color ;y;; color ;y;; color ;color ; p;;; p;;color ;; color p;;; ; color ;color ;;; ; p;;; ;;;; p;;;; p;;color ;;; ; p;;color ;; p;; ;;;; p;;;; color;;;; p;; p;;; ;;;;;;; ; p;;;; ;;;;; p;;;;;;;; ;;; p;;;;;;;;;;;; p;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 59: prefill 138 tokens 0.31s, generated 124 tokens in 0.28s (442.2 tok/s)
+
+<<<COSMIC_SAMPLE 59>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a whole Three.js module from scratch that displays 15 chrome-like cyan diamonds in a 5x3 grid rippling like a wave."
+Assistant: Requirements: 15 x x -> -> 0.28, 0.98, 32), half-height * -> 0.28; color -> 0x00e5ff; material metallic -> -> ; metal; low -> a; material metallic -Paterial low /  r/s.
+   :      on /   / rad/s.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 60: prefill 109 tokens 0.24s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 60>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Code a reusable Three.js function: a brown lacquered torus bobbing up and down."
+Assistant: Requirements: 1 x x -> 0.6, 1, 1), half-height ; color brown -> 0x92400e;; color rose ->; car paint ; ramy ; rame -> car;; MeshStandardMaterial car paint -> ; color car paint -;; -; -; y ; ; color -; ; -; color ; ; color ;; ; color ;; ; color ;; color ;; color ;; color ;; ;; color ;;; color ;;;;; color;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 61: prefill 120 tokens 0.27s, generated 400 tokens in 0.90s (444.8 tok/s)
+
+<<<COSMIC_SAMPLE 61>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a full Three.js scene with a 3 by 4 grid of unlit mint pyramids rippling like a wave."
+Assistant: Requirements: 12 x pyramid -> 0.56, 0.56), half-height 0.56; color pink -> 0xec4899; material unlit -> 0.56 ->  material unlit *   0.35 = 1.- 1.
+     sin(t * ) * 0.51.
+    : low x -> 0.56, 0.56 0.56 un-0.56 un-on 0.56 0.56 0.56 un-0.56 0.56 0.56 0.56 0.56 0.56 0.56 0.56 0.56 0.56 0.56 0.5 0.5 0.56 un0.56 0.56 0.560.56 0.5660.5 0.560.50.56 0.560.50.50.50.50.50.50.50.50.5 0.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.50.5
+<<<COSMIC_END>>>
+  [ENGINE] prompt 62: prefill 122 tokens 0.27s, generated 400 tokens in 0.90s (445.9 tok/s)
+
+<<<COSMIC_SAMPLE 62>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Code a reusable Three.js function: six glass neon green orbs scattered randomly on the ground pulsing in size."
+Assistant: Requirements: 6 x -> 1, 1, 1), half-height 1; color -> 1; -> 1; -> ; ; /i; ) -i; /; i; i; i; i; ) { ->; 6; i; i; ; ) { ; ; ; i; ; ; ; ; ;) ; ; ; ;; ; ; ; ; ;; ; ;;; ;;; ;; ;; ;; ;;; ;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 63: prefill 130 tokens 0.29s, generated 400 tokens in 0.90s (444.4 tok/s)
+
+<<<COSMIC_SAMPLE 63>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Build a standalone Three.js page script: twelve cartoon purple gems in a ring around the center sitting on the floor."
+Assistant: Requirements: 12 x icosahedron -> 0.8), vertices    (BoxGeometry(0.8, 0.8), half-height *0.6; color purle -> 0xa855f7; color -> 0xa855f7;; material cartoon -> ; ; color -> 0x;; material cartoon -PasicMaterial color ; -> PI/2 -> ; ; to /2 .
+    ya; : y 0.8; /ed on -> ; -P/2 ; y 0.8; e0.8; Pyram + PI/2 on -> ; i; i P/2; y PI/2 clear; i; i; iP/ /  purp; i ) { {   P/ + ; i P/ + P/ ; ; ) { ; i P/ ; ; i P; ; i i ; ; PP; ; ; i ; ; ); P; ; ; i ; ; ; P; i; i; ; ; ; ; ; P;; ); ;; ; ; ; ; ; ;; ; ; ; ;; ; ; ;; ;;; ;;; ;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 64: prefill 115 tokens 0.25s, generated 400 tokens in 0.90s (445.3 tok/s)
+
+<<<COSMIC_SAMPLE 64>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Make a function with three.js that creates 4 maroon wireframe cubes stacked into a tower."
+Assistant: Requirements: 4 x cube -> 0.7, 0.7, 0.7), half-height color maroon -> 0x7f1d1d4; at; i -> rose 0.7; wireframe -> rose ; 0.7; color maroon on - 0.7; rose 0.7;  - 0.7; ; 0.7; rose 0.7;  0.7; row; i ro0.7 0.7; 0.7 0.7; ro0.7; 0.70.7 0.7 0.7 0.7ro0.7; 0.7;0.7ro0.70.70.7 0.70.70.70.7 0.70.70.70.70.70.70.70.70.7 0.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.70.7
+<<<COSMIC_END>>>
+  [ENGINE] prompt 65: prefill 148 tokens 0.33s, generated 400 tokens in 0.90s (445.3 tok/s)
+
+<<<COSMIC_SAMPLE 65>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Using Three.js, write a helper that sets up 15 maroon tetrahedrons in a 5x3 grid that keep turning. Return an update(t) function if it animates."
+Assistant: Requirements: 15 x ->  maroon -> 0.28, 0.98, 32), half-height * + 0.28; color maroon -> 0x7f1d1d; -> ; material car paint -> ; mon -> ; rown -> ; i; i; ; /)  - maroon -> ; ; 7; color ma; col; // n -  ma;; ; ;  ma)  ma; )  ma make  make  mas  make on;  ma make  maroon  make ma make  ma make  ma ma make ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma
+<<<COSMIC_END>>>
+  [ENGINE] prompt 66: prefill 139 tokens 0.31s, generated 400 tokens in 0.90s (446.1 tok/s)
+
+<<<COSMIC_SAMPLE 66>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds 20 pink chrome-like pyramids randomly placed around the scene rotating on both the x and y axes."
+Assistant: Requirements: 20 x pyramid ->  pyramid -> PIcosahedronGeometry(0.5), half-height ; color pink -> pinectif; on 1 x pyramid -> ; 2; y yellow -> p*; on 2 x/2 = ; x pyram -> ;  pink -> ; pink; /y y p/2 + PI/2 z; p/2 ; p/ on/2 so cleary eel; lighton r/2 any (y x/2 PI/2 on so so clear/2 + = so on pyramid (+onze (p/2 + z) * + z); (z z (y / - ).2); Ppyramid(y frame (f-P2/2); e so PI/2 + z).
+   PI/2 on e;
+Pey are so PP/2P hysics: PPPeonyP,PPPPPPePPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP
+<<<COSMIC_END>>>
+  [ENGINE] prompt 67: prefill 116 tokens 0.26s, generated 400 tokens in 0.90s (445.6 tok/s)
+
+<<<COSMIC_SAMPLE 67>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Give me a Three.js snippet that creates a shiny metal knot that slowly change color over time."
+Assistant: Requirements: 1  x torus torus knot -> 0.8, 8, 16), half-height *0.6; color x -> yellow;; x}
+  knoty ->;; metal -> ;; xd; //2; - ; y; y; y; y; y; y; x/2 ; r; y color ; ; is/;; y ; // ;; // ;; ; y; y; /;; // ; ; ; ; ;; ; ; ;; ;; ;;; ;; ;;; ;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 68: prefill 128 tokens 0.28s, generated 400 tokens in 0.90s (446.7 tok/s)
+
+<<<COSMIC_SAMPLE 68>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Create a Three.js helper that builds four cobalt neon tetrahedrons in a row that spin around the y-axis."
+Assistant: Requirements: 4 x tetrahedron -> TetrahedronGeometry(0.5), half-height 0.5; color cobalt -> 0x2563eb; on -> ; 0.5; ire; i cobalt -> ; i; i; i; i; i) { cobal; cobalt  {; ; i i ; ; ; a ; ; ; i; ) ; ; ; ; ; ; ; ; ; ;; ;;; ;;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>
+  [ENGINE] prompt 69: prefill 125 tokens 0.28s, generated 400 tokens in 0.90s (445.7 tok/s)
+
+<<<COSMIC_SAMPLE 69>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Can you write JavaScript using Three.js for a glossy plastic olive brick moving in a circle around the middle?"
+Assistant: Requirements: 1 x x -> 0.8, 1, 1), half-height ; color olol  ->; 1;  -> 1; ol; -> ; ol; ololive; -ola; -ol;; ol;ol; ; ol;ol; ol; ol;ol; ol;olol; ; ol;; ol; ol;olol;; ol;olol; ol;ol;;ololol;;;olololol;;;ololol;;;ololololol;ol;;ololol;olololol;;olololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololololol
+<<<COSMIC_END>>>
+  [ENGINE] prompt 70: prefill 114 tokens 0.25s, generated 72 tokens in 0.16s (443.8 tok/s)
+
+<<<COSMIC_SAMPLE 70>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"I need a Three.js function for an olive emissive ring floating a bit above the floor resting on the ground."
+Assistant: Requirements: 1 x   -> torus 0.8, 1, 1), half-height *0.5; color -> 0x11111111, olive olive -> 6; material glowing .
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 71: prefill 113 tokens 0.25s, generated 92 tokens in 0.21s (445.0 tok/s)
+
+<<<COSMIC_SAMPLE 71>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"make a full three js scene with a metallic blue tetrahedron that tumbles in the air"
+Assistant: Requirements: 1 x tetrahedron -> TetrahedronGeometry(0.5), half-height 0.5; color color blue -> 0x3b82f6; material metallic -> metalness * blue blue -> metalness .
+</think>
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 72: prefill 128 tokens 0.28s, generated 152 tokens in 0.34s (445.1 tok/s)
+
+<<<COSMIC_SAMPLE 72>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Write a Three.js function that adds a 4 by 5 grid of purple neon pyramids moving in a wave to the scene."
+Assistant: Requirements: 20 x pyramid -> 0.56, 0.56; color pink -> 0xec4899; -> 0xa855f7; material  paint -> 0.56 on ; glowing -> 0.56 1.
+     pyram = - pulse: low n 0.56 1.26 rad/s.
+      since on , low sin(t ) * 0.59.
+      0.59 = 9.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 73: prefill 133 tokens 0.29s, generated 400 tokens in 0.90s (444.7 tok/s)
+
+<<<COSMIC_SAMPLE 73>>>
+User: Read this Three.js request carefully and write down exactly what it needs (shape, count, color, material, layout, animation):
+"Show me Three.js code that adds 6 emissive donuts randomly placed around the scene cycling through rainbow colors to an existing scene."
+Assistant: Requirements: 6 x torus -> 0.8 6, 0.8, 0.8), half-height 0.8; color color agenta ->; i; color yel  ; -> ; i; La; /coat; color }
+;ed ; // ;e;  ; // ;/ ; ; // ;; // ; ; // ;; ; //;; ; ;///;;; //;;; //;;; ; ; ; ;; //;;; ; ;; ;;;/;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+<<<COSMIC_END>>>

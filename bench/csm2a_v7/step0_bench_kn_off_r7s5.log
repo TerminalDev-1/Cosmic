@@ -1,0 +1,137 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.59s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x2560x1 (2560 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2680.5 MB (2.62 GB)
+  [RESUMED] Loaded checkpoint ..\cosmic\CSM2A-1.5B-2026-12-06-1731.ccosmic @ step=4399
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+  [ENGINE] prompt 0: prefill 70 tokens 0.19s, generated 1800 tokens in 4.06s (443.0 tok/s)
+
+<<<COSMIC_SAMPLE 0>>>
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Requirements:  x torus tetrahedron -> OctahedronGeometry(0.8), vertices  (4) player moves (h -> 0.8), half-height 0.8; color -> 0xfacc15; material metallic -> / > .
+;   -> ; i; iP / / a   int e; light e) {
+      : x , z] = (a; light / ) * ;
+     :cheign tetra; material  / s.
+    : z on -> ; /2;
+}
+}
+// Inside your z/2 to normalization: y each on and the/2 on > of the slide.
+</think>
+   // Inside * on/ the on the middle *  / s.
+   :param : int) {
+      : x ,
+        "three/": ",
+       "/": ",
+       "/": ",
+       "/": ",
+       "": ",
+       ","": "3,
+      ","": ",
+       ","":",
+       ","":",
+       ","": ",
+       ","":",
+       "": ",
+       ",":",
+       ",":",
+      ",":",
+      ",":",
+      ",":",
+      ","":",
+      ","":",
+      ","":",
+      ","":",
+      ","":",
+      ","":",
+      ","":",
+      ","":",
+      ","":",
+      ","":",
+      ","":","",
+     "":","",
+     "":","",
+     "li":",
+      ",":","":",","":","",""","""","""",""","""",""""]
+
+       "O": ",
+       ", "an":","",""",""""",""""",""""",""""","""""","""""]
+       "O"" "", "li"",""",""""""""]
+
+      = """""","""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+<<<COSMIC_END>>>
+  [ENGINE] prompt 1: prefill 78 tokens 0.17s, generated 39 tokens in 0.09s (451.7 tok/s)
+
+<<<COSMIC_SAMPLE 1>>>
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+    12 low unlit - code unusual -> unit) very uncome.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 2: prefill 81 tokens 0.18s, generated 1800 tokens in 4.04s (445.3 tok/s)
+
+<<<COSMIC_SAMPLE 2>>>
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+      unlittle uncomfortable unnels called unded by units. Cate unded unlight unlightundeunskunited unusun units/s ununusun unit ununusunununununununununununundeunununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununununun
+<<<COSMIC_END>>>
+  [ENGINE] prompt 3: prefill 103 tokens 0.23s, generated 1800 tokens in 4.05s (444.1 tok/s)
+
+<<<COSMIC_SAMPLE 3>>>
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+  Max : row of octahedron -> 0.8), half-height * 0.8; rose + 0.8* * ro * 0.8 - ro 0.8* bro*k
+    **2 ro * ro *  * ro rose  * ron ro * ro root ro     *ronro ro ro nronroroot roroot rorootros roroots rorororororootrorootrororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororororo
+<<<COSMIC_END>>>
+  [ENGINE] prompt 4: prefill 77 tokens 0.17s, generated 1800 tokens in 4.05s (444.8 tok/s)
+
+<<<COSMIC_SAMPLE 4>>>
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+     brown bill up n by lande and carbon carbon scbed bulb   of car bon - bulb 0.bbed 
+       by carbon of busbon carbon bulb9 carbon bulb9 bulbbed by carbon by bedbbon bulb9 bulbbed by bbonbbed by bbbbby bbbbbybbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+<<<COSMIC_END>>>
+  [ENGINE] prompt 5: prefill 54 tokens 0.12s, generated 3 tokens in 0.01s (426.6 tok/s)
+
+<<<COSMIC_SAMPLE 5>>>
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 6: prefill 90 tokens 0.20s, generated 3 tokens in 0.01s (446.2 tok/s)
+
+<<<COSMIC_SAMPLE 6>>>
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 7: prefill 72 tokens 0.16s, generated 1800 tokens in 4.04s (445.2 tok/s)
+
+<<<COSMIC_SAMPLE 7>>>
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+     white key from 0 to a units/s, white  magic white celery white that cat 1). Animation: <think>
+      white  white  cat white catel catch, white cat categorffffff week. wcate catwe wwwwwwwww.wwwwwwwwwwwwwwwwwwwwwww.wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwffffffwwwwffffffwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwffffffwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwffffffwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwffffffwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+<<<COSMIC_END>>>
+  [ENGINE] prompt 8: prefill 98 tokens 0.22s, generated 3 tokens in 0.01s (448.8 tok/s)
+
+<<<COSMIC_SAMPLE 8>>>
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 9: prefill 73 tokens 0.16s, generated 1800 tokens in 4.04s (445.2 tok/s)
+
+<<<COSMIC_SAMPLE 9>>>
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+l <!DOCTYPE html>, import map for three three units to use in - 1.8, 0 +                                                                                                     l), 
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            geometrgeometra         c     scrom          sc c    c                                                                                                                                                                                                 geometrsc per           geometr                                                                                                                 geometrgeometrgeometrageometrgeometrgeometr);                 pgeometrgeometry          geometr0.35geometrgeometry       geometrgeometrgeometry    10b981  geometrygeometrgeometrgeometrgeometrygeometry imerial.position. cbd5e1 0.35geometr.position.y  geometrneed egeometrgeometr material .position.e  geometrgeometry .position.y stackgeometr9.position. many ball geometr.position.y scene.add(ball mgeometrgeometry catgeometry geometry pgeometrygeometrgeometrygeometrgeometry geometryegeometr mgeometry catball yballgeometry geometrgeometry mgeometry yegeometr material mscene.add( geometryes. Thgeometry mecaty .position.y by geometry megeometry mbally stack  meany ball.position.y geometr mat y my bally ball geometry mgeometry..position.y geometrgeometry catball maty maty bally matball.  my ballgeometry my ballball  mballs. ball me mat ballbally matball mball mball. ball  mball mballball  mballball mballballball mballballballballballballballball mballballballball mballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballballball
+<<<COSMIC_END>>>

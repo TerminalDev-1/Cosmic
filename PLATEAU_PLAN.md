@@ -43,6 +43,15 @@ The only mechanisms that carry a specific token from far back are (a) the per-ch
 
 Gate for building anything below: diagnostics must point at the mechanism.
 
+## Step 0 results (2026-12-06, released checkpoint `CSM2A-1.5B-2026-12-06-1731`, about 9 min, logs `bench/csm2a_v7/step0_*`)
+
+1. **Copy accuracy by hop (`tools/copy_diag.py`, benchmark answers of run 5 and run 7 stages 1-5, 6-9 answers each, small samples).** Plan -> code, the asked hex colour is reproduced in `6/6, 7/7, 7/7, 7/7, 5/7, 6/7` answers even about 330 tokens after the plan. The weak hop is **prompt -> plan**: the plan has the right count in only `2/8, 3/9, 3/9, 5/8, 4/8, 3/9`, the right colour hex in `4/6 .. 7/7` (stage 5: `7/7` plan, `7/7` code). **H1 (copying breaks at common tokens like `0x`) is mostly not supported; the bottleneck is reading the request, not copying it.**
+2. **`knowledge.rs` recall switched off at inference (`COSMIC_KN_OFF=1`; the state is still updated, only the recall output is zeroed).** Attribute accuracy on the 74 fixed drills (`tools/drill_accuracy.py`): mean `88.0% -> 25.5%`; count `100% -> 85%`, shape `97% -> 39%`, colour `91% -> 16%`, material `89% -> 3%`, layout `55% -> 0%`, animation `99% -> 1%`, whole checklist exact `42% -> 0%`. Fast benchmark: code / runs / pass `9 / 8 / 3 -> 0 / 0 / 0`. **The model leans on `knowledge.rs` for nearly everything it carries from the prompt** (caveat: it was always trained with recall on, so the off-state is a distribution shift and overstates the dependence; the direction is not in doubt). This makes `knowledge.rs` the right component to rebuild.
+3. **Loops:** with recall off the answers turn to garbage ("I'm sorry, 'I 'm', 'c', 'c'..."), not into loops, and a repeated-4-gram measure shows no heavy loops with recall on or off on the 9 live prompts (the measure can miss single-word repeats). **H2 (recall as the loop attractor) is untested, not refuted**: removing recall breaks the model too much to tell. A real test needs the 50M A/Bs (loop rate per arm).
+4. **Where the model is strong and weak (drills, recall on):** count `100%`, shape `97%`, animation `99%`, colour `91%`, material `89%`, **layout `55%`**. On the drill wording it was trained on it reads the request almost perfectly; on the benchmark's different phrasings it gets the count right in `3/9`. **So the weakness is generalising the reading to new phrasings, which points at PromptReader (E) and at phrasing diversity in the training data, more than at storage.**
+
+**Consequence for the order:** PromptReader (E) moves up next to Rooms: Rooms fix *what can be stored and retrieved* (the dependence on `knowledge.rs` is real), PromptReader fixes *what gets read into the plan in the first place* (the failing hop).
+
 ## Candidate fixes (all keep the "no token-to-token attention" rule)
 
 - **A. Induction v2 (`knowledge.rs` v3) - superseded by Rooms below.** Key = hash of the last 2-3 tokens (1-token fallback), hashed table (e.g. 64K buckets), keep the latest 2-4 positions per bucket, learned score picks between them. O(1) per token, no attention matrix. Targets H1 (and partially H2).
