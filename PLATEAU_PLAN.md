@@ -64,9 +64,24 @@ Gate for building anything below: diagnostics must point at the mechanism.
 
 **Fit with the rest of this plan:**
 - Step 0 diagnostics stay first (they give the baseline and say whether copying is the failing path).
-- Rooms replace candidate A; **B (copy bias head)** and **C (anti-loop gate + self-rollout unlikelihood)** stay as separate A/B arms, and the best two combine. Rooms also give C something to work with: recall hits per room show whether a loop re-reads the same room.
+- Rooms replace candidate A; **B (copy bias head)**, **C (anti-loop gate + self-rollout unlikelihood)** and **E (PromptReader)** stay as separate A/B arms, and the best two combine (Rooms + PromptReader is the pairing I expect to matter most). Rooms also give C something to work with: recall hits per room show whether a loop re-reads the same room.
 - The 50M A/B method, gates and the zero-init residual patch into the 1.5B are unchanged; Rooms add a **room-hit diagnostic** (which room supplied each attribute copy) to the A/B metrics.
 - Implementation: CUDA forward + chunk-replay backward, CPU reference, self-test, new trailing checkpoint section (old checkpoints load as before with the branch at zero).
+
+## Talmeez's design: PromptReader (candidate E, 2026-12-06)
+
+**Idea (Talmeez):** a parser-like reader that reads the prompt with the model and hands the model what the prompt is trying to get, so the model understands the intent instead of guessing. Today nothing does this: by the time the answer is 1,000 tokens long, the prompt only survives as decayed recurrent state plus whatever `knowledge.rs` happens to recall.
+
+**Design (learned, inside the model, constant cost per token):**
+- **K intent registers** (default `K = 16`, `D` floats each). While the prompt streams in, every layer-0 (or a few layers') token feature is written into the registers by learned write gates: `reg_k += gate_k(token) * value(token)` (a streaming pooling, O(1) per token, no attention matrix).
+- At the prompt/answer boundary (`Assistant:`; known in training from the loss mask, known at inference from the prompt length) the registers are **frozen**: they cannot decay or be overwritten during the answer.
+- During the answer every layer **reads** the frozen registers: a learned projection of the `K` registers is added to the layer input (FiLM-style conditioning, constant `K` per token). The intent "orange, two, cones, bobbing" stays available at token 1,500 exactly as at token 1.
+- **Training signal for the intent:** an auxiliary head predicts the request's fields (colour, count, shape, material, animation, kind) from the frozen registers. The fields come from our own harness-verified generators (`threejs_synth` already has the spec of every generated example) and from `attr_marks`; no external LLM, no distillation.
+- Rooms and PromptReader split the work: the registers carry *what was asked* (intent), the rooms carry *exact tokens* (the hex digits, the name spelling). Intent selects which room to open; the room supplies the exact token.
+
+**Not doing:** a hand-written external parser (regex / rules) that feeds the model fields. It would only cover the domains we write rules for, it would hide the model's weakness instead of fixing it, and benchmark numbers would no longer measure the model. The reader is part of the model.
+
+**Tests (50M A/B arms):** with registers + auxiliary loss, registers without the auxiliary loss, baseline. Metrics: shuffle gap (should rise a lot if the reader works), drill attribute accuracy, registers' probe accuracy, needle recall, speed. Risk: registers frozen at the boundary only know the prompt read left to right; for long multi-part prompts `K = 16` may be too few (the A/B varies `K`).
 
 ## How to test (the Phase 0 method, 50M A/B, 12 min each)
 
