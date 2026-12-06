@@ -1,0 +1,63 @@
+# Rooms: the Cosmic context engine (spec draft, 2026-12-06, planning only)
+
+Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Design by Talmeez; this file turns it into something buildable. Nothing here is built or tested yet. Context: `PLATEAU_PLAN.md` (why: Step 0 showed the model leans on `knowledge.rs` for nearly everything it carries from the prompt, and that a flat one-position-per-token list is the weak part).
+
+## The idea in one paragraph
+
+Today the model's long context is a flat list inside `knowledge.rs`: one latest position per token, one recall vector. **Rooms make that store the context itself**: memory is split into **R rooms of S tokens**; tokens fill rooms in order; every room keeps what happened in it (its tokens' vectors, an index of which tokens occurred where, and a summary). A layer does not "look something up in a list"; it reads a small fixed-size **context assembled from rooms** (the best rooms for what it is doing now, plus the room it is writing in). **Rooms V2** connects the rooms to each other so a room's summary knows about the rooms it came from, giving the model something close to a structured working context while every token still costs constant work. Scoped Attention + WIPE stay as they are (short-range memory and compaction); Rooms replace the role of the flat `knowledge.rs` list.
+
+## Parameters (defaults, all flags)
+
+| | default | meaning |
+| :--- | :---: | :--- |
+| `R` | 64 | rooms per layer |
+| `S` | 128 | tokens per room (256 / 512 possible) |
+| `m` | 4 | positions remembered per token per room (so repeated `0x` in one room do not overwrite each other) |
+| `k` | 3 | rooms read per token (the current room is always one of them) |
+| `KN_D` | 128 | width of a room vector (same as today's `knowledge.rs`) |
+| `--rooms-links` | off | Rooms V2 |
+
+Capacity `R x S = 8,192` tokens per layer. Training at 2,048 tokens fills 16 rooms.
+
+## State per layer (constant size, reset at every example start like every other carried state; `--pack` safe)
+
+- `room_val[R][S][KN_D]` bf16: the recall vector of every position in every room (about 2 MB per layer).
+- `room_tab[R][6144][m]` int8: slot index inside the room of the last `m` positions that *followed* each token (induction rule as today: the entry for token `x` points at the position after `x`); `-1` = empty (about 1.5 MB per layer).
+- `room_sum[R][KN_D]` float and `room_cnt[R]`: running sum of the room's vectors and its token count; the summary is `sum / cnt` (about 32 KB per layer).
+- V2 only: `room_link[R]` int8 (the earlier room this room read most from) and `room_link_w[R]` float.
+- Total about 3.6 MB per layer, about 43 MB for 12 layers; no growth with context length.
+
+## Per token (forward, one layer)
+
+1. **Write.** The token's vector `v = kn_in(h)` (the existing `D -> KN_D` projection) goes to `room_val[c][p]` (`c` = current room, `p` = position in it) and into `room_sum[c]`; `room_tab[c][prev_tok]` gets slot `p` pushed (oldest of the `m` dropped). When `p` reaches `S`, room `c` closes and the next room starts with an **empty table** (Talmeez). After room `R-1` the oldest room is overwritten (ring).
+2. **Route.** `q = W_q v`; score each room `s_r = q . summary_r + b_recency(age rank of r)`; take the top `k` rooms (the current room is forced in). During training each non-current selected room is dropped with `p = 0.15` so the router cannot collapse onto the newest room (the same failure the MoE router showed at the start of CSM2A).
+3. **Read.** In each selected room, look up the current token in `room_tab`: up to `m` candidate slots. Candidates from all selected rooms (at most `k x m = 12`) get a score `w . [freshness 1/(1+age*0.0025), s_r, rank in room]`, softmax, weighted sum of their `room_val` vectors = the **room context vector** `ctx` (`KN_D` floats).
+4. **Use.** `ctx` goes through the existing `kn_out` projection and is added to the residual stream exactly where `knowledge.rs` output goes today.
+5. **V2 (`--rooms-links`).** (a) Reads count which earlier room each hit came from; when a room closes its `room_link` is the most-used source room. (b) On every room close, one message-passing step: `summary_r <- summary_r + g * W_l summary_{link[r]}` (64 x 128 x 128 MACs, once per 128 tokens, negligible), so a summary carries what its linked rooms contain. (c) At read time each selected room's link target is added as an extra candidate room (2 hops: code room -> plan room -> prompt room).
+
+Per-token cost: one `D -> KN_D` projection (exists), 64 dot products of width 128, up to 12 candidate reads. Constant in context length; the router is the only new matrix multiply. The only learned scoring runs over the 64 summaries and at most 12 candidates, so there is still no `Q x K^T` over the whole context.
+
+## Training and gradients
+
+- Differentiable: `W_q`, the candidate scoring weights, the softmax over candidates, `W_l`, the value vectors (through `kn_in`). Non-differentiable: table contents, top-`k` selection (gradient reaches the router through the scores of the chosen rooms, as MoE does).
+- Same chunk-replay backward pattern as `knowledge.rs` and the slots kernels (replay the forward per row from state snapshots).
+- **Safe patch into released checkpoints:** the rooms branch is added as a parallel residual `ctx_rooms * g` with `g = 0` at initialisation; the old `knowledge.rs` path stays. The released `CSM2A-1.5B-2026-12-06-1731` therefore loads and behaves identically, then a short post-training run teaches the new path. New trailing checkpoint section `ROOM`; older readers ignore it.
+- PromptReader (`PLATEAU_PLAN.md`, candidate E) is separate and can be combined later: the registers say what was asked, Rooms supply the exact tokens.
+
+## Engine (inference)
+
+The Cosmic Inference Engine decoder needs the same state (`room_val`, `room_tab`, `room_sum`, `room_cnt`, links) and a one-token rooms kernel; equivalence gate as for engine v1 (decoder logits vs the training forward on long contexts, argmax equal).
+
+## Tests and gates
+
+1. **Self-tests at start-up:** rooms kernel vs a CPU reference (forward and backward finite differences), packing-reset test (state does not leak across packed examples), decoder-vs-forward equivalence.
+2. **50M A/B (12 min each, `cosmic_omni_v6`, same seed and data, same wall clock):** baseline; Rooms V1; Rooms V2; later + PromptReader.
+3. **Metrics:** prompt-shuffle gap, drill attribute accuracy (`tools/drill_accuracy.py`), loop rate (share of repeated 8-grams in 20 samples), needle recall (must not drop; Phase 0 slots dropped it from 100% to 14.55%), `tok/s`, a **room-hit diagnostic** (which room supplied each attribute copy, how often links were followed).
+4. **Gate:** keep a variant only if it beats the baseline by a clear margin on shuffle gap or drill accuracy, keeps needle recall at baseline, and costs at most 20% speed. V2 must beat V1 to stay.
+5. Then the 1.5B patch run (30 min) and the benchmark + drill + HTML QA as for the release.
+
+## Honest effort and risks
+
+- New CUDA kernels (forward, backward, CPU reference, self-test) plus decoder support plus Rust flags and checkpoint section: realistically several hours of build and debug, not an evening task; two to three sessions to the first 50M A/B result.
+- Risks: routing may collapse or stay random at 50M (hence dropout, recency prior, the room-hit diagnostic); links add training difficulty and speed cost (V2 has to earn its place); a context engine only helps if the model learns to use it, which at 50M for 12 minutes may be too short a test (use equal-time and equal-token comparisons and read the diagnostics, not just loss).
+- Independent and cheap meanwhile: more phrasing diversity in the post-training prompts (Step 0: the model reads trained wording almost perfectly and untrained wording poorly).
