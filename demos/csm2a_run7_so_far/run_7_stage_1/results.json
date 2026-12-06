@@ -1,0 +1,121 @@
+{
+ "model": "CSM2A-1.5B: run 5, run 6X, run 7 stages 1-2 (1800-token cap)",
+ "run": "Run 7 stage 1",
+ "summary": {
+  "run": "Run 7 stage 1",
+  "prompts": 10,
+  "code": 9,
+  "runs": 7,
+  "passed": 3
+ },
+ "prompts": [
+  "Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.",
+  "Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.",
+  "Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.",
+  "I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.",
+  "Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.",
+  "Please write me a Three.js helper function. What I want: a simple low-poly tree.",
+  "For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?",
+  "Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.",
+  "For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?",
+  "Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene."
+ ],
+ "rows": [
+  {
+   "i": 0,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_00_object_function.js",
+   "pass": false,
+   "runs": true,
+   "errors": [
+    "animation requested but nothing changes between frames"
+   ]
+  },
+  {
+   "i": 1,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_01_object_function.js",
+   "pass": true,
+   "runs": true,
+   "errors": []
+  },
+  {
+   "i": 2,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_02_object_function.js",
+   "pass": true,
+   "runs": true,
+   "errors": []
+  },
+  {
+   "i": 3,
+   "kind": "module",
+   "file": "run_7_stage_1/sample_03_module.js",
+   "pass": false,
+   "runs": false,
+   "errors": [
+    "runtime error: module never creates a WebGLRenderer"
+   ]
+  },
+  {
+   "i": 4,
+   "kind": "module",
+   "file": null,
+   "pass": false,
+   "runs": false,
+   "errors": [
+    "no code block in the answer"
+   ]
+  },
+  {
+   "i": 5,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_05_compound.js",
+   "pass": false,
+   "runs": true,
+   "errors": [
+    "expected >= 1 CylinderGeometry color 0x92400e, found 0",
+    "expected >= 1 ConeGeometry color 0x10b981, found 0"
+   ]
+  },
+  {
+   "i": 6,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_06_picking.js",
+   "pass": false,
+   "runs": true,
+   "errors": [
+    "expected >= 4 CylinderGeometry color 0x6ee7b7, found 0"
+   ]
+  },
+  {
+   "i": 7,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_07_particles.js",
+   "pass": false,
+   "runs": true,
+   "errors": [
+    "animation requested but nothing changes between frames",
+    "expected a Points cloud with >= 1000 points, found 0"
+   ]
+  },
+  {
+   "i": 8,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_08_instanced.js",
+   "pass": false,
+   "runs": false,
+   "errors": [
+    "runtime error: Invalid left-hand side in assignment"
+   ]
+  },
+  {
+   "i": 9,
+   "kind": "function",
+   "file": "run_7_stage_1/sample_09_keyboard.js",
+   "pass": true,
+   "runs": true,
+   "errors": []
+  }
+ ]
+}

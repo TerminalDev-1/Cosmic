@@ -1,0 +1,356 @@
+===== [0] gen_object_function =====
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Requirements: 8 x cube -> BoxGeometry(1, 1, 1), half-height 0.5; color emerald -> 0x10b981; material metallic -> MeshStandardMaterial metalness 1.
+Layout: row of 8 along x, spacing 1.9. Animation: bounce: y = 0.5 + |sin(t * 1.3)| * 1.4.
+Floor: y = 0.5 + |sin| * 1.3: the half-height 0.5 keeps the bottom exactly on y = 0 at each landing.
+Return { cubes, update(t) } from setupCubes(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function setupCubes(scene) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const material = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.2, metalness: 1 });
+  const cubes = [];
+  for (let i = 0; i < 8; i++) {
+    const cube = new THREE.Mesh(geometry, material);
+    cube.position.set((i - 3.5) * 1.9, 0.5, 0);
+    cube.castShadow = true;
+    scene.add(cube);
+    cubes.push(cube);
+  }
+
+  return {
+    cubes,
+    update(t) {
+      cubes.forEach((cube, i) => {
+        cube.position.y = 0.5 + Math.abs(Math.sin(t * 1.3 + i * 0.5)) * 1.3;
+      });
+    },
+  };
+}
+```
+
+
+===== [1] gen_object_function =====
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+Requirements: 12 x box -> BoxGeometry(1.4, 0.42, 1.4), half-height 0.21; color: animated hue; material unlit -> MeshBasicMaterial.
+Layout: 4 x 3 grid, spacing 2.3. Animation: hue cycles with setHSL (each mesh owns its material).
+Floor: resting on the floor: y = half-height 0.72.
+Return { boxs, update(t) } from createBoxes(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createBoxes(scene) {
+  const geometry = new THREE.BoxGeometry(1.4, 1.4, 0.42);
+  const boxs = [];
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      const box = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x1e3a8a }));
+      box.position.set((col - 1) * 1.9, 0.72, (row - 1.5) * 1.9);
+      scene.add(box);
+      boxs.push(box);
+    }
+  }
+
+  return {
+    boxs,
+    update(t) {
+      boxs.forEach((box, i) => {
+        box.material.color.setHSL((t * 0.2 + i / 12) % 1, 0.75, 0.55);
+      });
+    },
+  };
+}
+```
+
+
+===== [2] gen_object_function =====
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+Requirements:  10 x dodecahedron -> DodecahedronGeometry(0.5), vertices at radius 0.5; color blue -> 0x3b82f6; material unlit -> MeshBasicMaterial.
+Layout: circle of 10, radius 1.9. Animation: bounce: y = 0.5 + |sin(t * 1.8)| * 1.
+Floor: y = 0.5 + |sin| * 1.1: the half-height 0.5 keeps the bottom exactly on y = 0 at each landing.
+Return { dodecas, update(t) } from setupBlueDodecahedrons(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function setupBlueDodecahedrons(scene) {
+  const geometry = new THREE.DodecahedronGeometry(0.5);
+  const material = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
+  const dodecas = [];
+  for (let i = 0; i < 10; i++) {
+    const dodeca = new THREE.Mesh(geometry, material);
+    const angle = (i / 10) * Math.PI * 2;
+    dodeca.position.set(Math.cos(angle) * 1.9, 0.5, Math.sin(angle) * 1.9);
+    scene.add(dodeca);
+    dodecas.push(dodeca);
+  }
+
+  return {
+    dodecas,
+    update(t) {
+      dodecas.forEach((dodeca, i) => {
+        dodeca.position.y = 0.5 + Math.abs(Math.sin(t * 3.2 + i * 0.5)) * 1.1;
+      });
+    },
+  };
+}
+```
+
+
+===== [3] gen_module =====
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+Requirements: rose (float), vertices at radius 0.8), base color maroon -> 0x7f1d1d, click color rose -> 0xf43f5e.
+Each mesh gets its OWN material so recoloring one does not recolor all of them.
+Picking: on 'pointerdown' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.
+The function needs camera and renderer, so it takes (scene, camera, renderer).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addClickableSpheres(scene, camera, renderer) {
+  const geometry = new THREE.SphereGeometry(0.6, 32, 16);
+  const balls = [];
+  for (let i = 0; i < 7; i++) {
+    const ball = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: 0x7f1d1d }));
+    const angle = (i / 6) * Math.PI * 2;
+    ball.position.set(Math.cos(angle) * 1.8, 0.8, Math.sin(angle) * 1.8);
+    scene.add(ball);
+    balls.push(ball);
+  }
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  renderer.domElement.addEventListener('pointerdown', (event) => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(balls);
+    if (hits.length > 0) hits[0].object.material.color.set(0x65a30d);
+  });
+  return { balls };
+}
+```
+
+
+===== [4] gen_module =====
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+Requirements: , breaking -> Capsule, 1.2, 8, 16), half-height 1.2/2+0.3; color brown -> 0x92400e; material cartoon -> MeshToonMaterial.
+Layout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.29.
+Floor: max scale 1 + 0.29 -> y = 0.9 * 1.29 + 0.02 = 1.31 so the largest size still clears the floor.
+Scene: background 0x0b0f19; lights AmbientLight + DirectionalLight; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: none.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three.js Scene</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f19);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 3, 8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+    const lamp = new THREE.PointLight(0x2dd4bf, 40, 30);
+    lamp.position.set(0, 6, 3);
+    scene.add(lamp);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+
+    const capsule = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.3, 1.2, 8, 16),
+      new THREE.MeshToonMaterial({ color: 0x92400e })
+    );
+    capsule.position.y = 1.23;
+    capsule.castShadow = true;
+    scene.add(capsule);
+
+    renderer.setAnimationLoop((ms) => {
+      const t = ms / 1000;
+      capsule.scale.setScalar(1 + Math.sin(t * 1.2) * 0.29);
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+
+===== [5] gen_compound =====
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+Requirements: I capsule (0xec4899) the player moves with WASD and the arrow keys at 3 units/s, kept inside -5..5.
+Track held keys in a Set via keydown/keyup on window; move by speed * dt (frame-rate independent, dt capped at 0.1 s).
+Resting on the floor: y = half-height 0.9; clamp x/z with THREE.MathUtils.clamp.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createPlayer(scene) {
+  const player = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.3, 1.2, 8, 16),
+    new THREE.MeshStandardMaterial({ color: 0xec4899 })
+  );
+  player.position.y = 0.9;
+  player.castShadow = true;
+  scene.add(player);
+  const keys = new Set();
+  window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));
+  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  let last = 0;
+
+  return {
+    player,
+    update(t) {
+      const dt = Math.min(t - last, 0.1);
+      last = t;
+      const step = 3 * dt;
+      if (keys.has('w') || keys.has('arrowup')) player.position.z -= step;
+      if (keys.has('s') || keys.has('arrowdown')) player.position.z += step;
+      if (keys.has('a') || keys.has('arrowleft')) player.position.x -= step;
+      if (keys.has('d') || keys.has('arrowright')) player.position.x += step;
+      player.position.x = THREE.MathUtils.clamp(player.position.x, -10, 10);
+      player.position.z = THREE.MathUtils.clamp(player.position.z, -10, 10);
+    },
+  };
+}
+```
+
+
+===== [6] gen_picking =====
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+Requirements: in sky blue body (0x38bdf8, 4 magenta (hover over the sky blue (0x38bdf8).
+Stacking: sky blue - 3 height sky blue - sky blue sky blue sky blue sky sksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksksk
+
+===== [7] gen_particles =====
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+Requirements: < x cube -> BoxGeometry(0.84, 0.84, 0.84), half-height 0.42; color crimson -> 0xef4444; material MeshStandardMaterial.
+Layout: tower of 6: y = 0.42 + i * height 0.84. Animation: static.
+Floor: resting on the floor: y = half-height 0.42.
+Return { cubes } from spawnCubes(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function spawnCubes(scene) {
+  const geometry = new THREE.BoxGeometry(0.84, 0.84, 0.84);
+  const material = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.6, metalness: 0 });
+  const cubes = [];
+  for (let i = 0; i < 4; i++) {
+    const cube = new THREE.Mesh(geometry, material);
+    cube.position.set((i - 1.5) * 1.5, 0.42, 0);
+    cube.castShadow = true;
+    scene.add(cube);
+    cubes.push(cube);
+  }
+  return { cubes };
+}
+```
+
+
+===== [8] gen_instanced =====
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+Requirements: 12 x 12 = 144 boxes as ONE InstancedMesh (one draw call), heights from a sin/cos field, color blends blue -> pink by height.
+Each column: scale.y = h and position.y = h / 2 so it bottom stays on y = 0 (h ranges 1..4).
+setMatrixAt + setColorAt per instance, then flag instanceMatrix/instanceColor needsUpdate.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createInstancedGrid(scene) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const material = new THREE.MeshStandardMaterial();
+  const size = 12;
+  const mesh = new THREE.InstancedMesh(geometry, material, size * size);
+  const dummy = new THREE.Object3D();
+  const low = new THREE.Color(0x3b82f6);
+  const high = new THREE.Color(0xec4899);
+  const color = new THREE.Color();
+  function layout(t) {
+    let i = 0;
+    for (let x = 0; x < size; x++) {
+      for (let z = 0; z < size; z++) {
+        const h = 1 + 1.5 * (Math.sin(x * 0.5 + t) + 1) * (Math.cos(z * 0.5) + 1) / 2;
+        dummy.position.set(x - size / 2, h / 2, z - size / 2);
+        dummy.scale.set(1, h, 1);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        color.copy(low).lerp(high, (h - 1) / 3);
+        mesh.setColorAt(i, color);
+        i++;
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+  }
+  layout(0);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  return { mesh };
+}
+```
+
+
+===== [9] gen_keyboard =====
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+Requirements: { x cone -> ConeGeometry(0.4, 1.8, 32), half-height 0.9; color lavender -> 0xc4b5fd; material MeshStandardMaterial.
+Layout: single mesh at the origin. Animation: static.
+Floor: resting on the floor: y = half-height 0.9.
+Return { cone } from addCone(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addCone(scene) {
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.4, 1.8, 32),
+    new THREE.MeshStandardMaterial({ color: 0xc4b5fd, roughness: 0.4, metalness: 0.1 })
+  );
+  cone.position.y = 0.9;
+  cone.castShadow = true;
+  scene.add(cone);
+  return { cone };
+}
+```
+

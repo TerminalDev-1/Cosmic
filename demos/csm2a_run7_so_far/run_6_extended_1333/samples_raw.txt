@@ -1,0 +1,457 @@
+===== [0] gen_object_function =====
+User: Please write me a Three.js helper function. What I want: 8 chrome-like indigo donuts in a row that bounce.
+Assistant: <think>
+Requirements: 8 x octahedron -> OctahedronGeometry(1), vertices at radius 1; color indigo -> 0x6366f1; material metallic -> MeshStandardMaterial metalness 0.6.
+Layout: row of 8 along x, spacing 2.2. Animation: static.
+Floor: resting on the floor: y = half-height 1.
+Look: low roughness for clear highlights and castShadow on.
+Return { crystals } from addIndigoOctahedrons(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addIndigoOctahedrons(scene) {
+  const geometry = new THREE.OctahedronGeometry(1);
+  const material = new THREE.MeshStandardMaterial({ color: 0x6366f1, roughness: 0.3, metalness: 0.6 });
+  const crystals = [];
+  for (let i = 0; i < 8; i++) {
+    const crystal = new THREE.Mesh(geometry, material);
+    crystal.position.set((i - 3.5) * 2.2, 1, 0);
+    crystal.castShadow = true;
+    scene.add(crystal);
+    crystals.push(crystal);
+  }
+  return { crystals };
+}
+```
+
+
+===== [1] gen_object_function =====
+User: Three.js question: I'd like a function that puts 12 unlit crates in a 4x3 grid that slowly change color over time into my scene.
+Assistant: <think>
+Requirements: 12 x box -> BoxGeometry(0.7, 0.42, 1.4), half-height 0.21; color: animated hue; material unlit -> MeshBasicMaterial.
+Layout: 4 x 3 grid, spacing 1.8. Animation: hue cycles with setHSL (each mesh owns its material).
+Floor: resting on the floor: y = half-height 0.7.
+Return { boxs, update(t) } from buildBrownBoxes(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function buildBrownBoxes(scene) {
+  const geometry = new THREE.BoxGeometry(0.7, 0.7, 0.7);
+  const boxs = [];
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      const box = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x1e3a8a }));
+      box.position.set((col - 1) * 1.8, 0.7, (row - 1.5) * 1.8);
+      box.castShadow = true;
+      scene.add(box);
+      boxs.push(box);
+    }
+  }
+
+  return {
+    boxs,
+    update(t) {
+      boxs.forEach((box, i) => {
+        box.rotation.y = t * 1.2 + i * 0.4;
+      });
+    },
+  };
+}
+```
+
+
+===== [2] gen_object_function =====
+User: Three.js question: I'd like a function that puts ten blue unlit dodecahedrons in a ring around the center bouncing like a ball into my scene.
+Assistant: <think>
+Requirements:      dodecahedron -> DodecahedronGeometry(0.5), vertices at radius 0.5; color blue -> 0x3b82f6; material glossy -> MeshPhongMaterial.
+Layout: circle of 5, radius 1.8. Animation: bounce: y = 0.5 + |sin(t * 1.4)| * 1.
+Floor: y = 0.5 + |sin| * 1.1: the half-height 0.5 keeps the bottom exactly on y = 0 at each landing.
+Return { dodecas, update(t) } from setupSilverDodecahedrons(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function setupSilverDodecahedrons(scene) {
+  const geometry = new THREE.DodecahedronGeometry(0.5);
+  const material = new THREE.MeshPhongMaterial({ color: 0x3b82f6, shininess: 150 });
+  const dodecas = [];
+  for (let i = 0; i < 10; i++) {
+    const dodeca = new THREE.Mesh(geometry, material);
+    const angle = (i / 10) * Math.PI * 2;
+    dodeca.position.set(Math.cos(angle) * 1.9, 0.5, Math.sin(angle) * 1.9);
+    dodeca.castShadow = true;
+    scene.add(dodeca);
+    dodecas.push(dodeca);
+  }
+
+  return {
+    dodecas,
+    update(t) {
+      dodecas.forEach((dodeca, i) => {
+        dodeca.position.y = 0.5 + Math.abs(Math.sin(t * 2.1 + i * 0.5)) * 1.1;
+      });
+    },
+  };
+}
+```
+
+
+===== [3] gen_module =====
+User: I'm making a Three.js demo page. Write the entire module: six rose unlit octahedrons placed around a circle circling the origin, with some distance fog and a dark navy background.
+Assistant: <think>
+Requirements: 6 x octahedron -> OctahedronGeometry(0.6), vertices at radius 0.6; color rose -> 0xf43f5e; material unlit -> MeshBasicMaterial.
+Layout: circle of 6, radius 1.8. Animation: static.
+Floor: resting on the floor: y = half-height 0.6.
+Scene: background 0x042f2e, Fog; lights HemisphereLight + DirectionalLight + cool rim light from behind; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: OrbitControls with damping, controls.update() every frame.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three.js Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1e1b4b);
+    scene.fog = new THREE.Fog(0x1e1b4b, 8, 30);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 3, 10);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.9));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(5, 10, 6);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x3f3f46 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+
+    const geometry = new THREE.OctahedronGeometry(0.6);
+    const material = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+    const crystals = [];
+    for (let i = 0; i < 6; i++) {
+      const crystal = new THREE.Mesh(geometry, material);
+      const angle = (i / 6) * Math.PI * 2;
+      crystal.position.set(Math.cos(angle) * 1.8, 0.6, Math.sin(angle) * 1.8);
+      crystal.castShadow = true;
+      scene.add(crystal);
+      crystals.push(crystal);
+    }
+
+    renderer.setAnimationLoop((ms) => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+
+===== [4] gen_module =====
+User: Please write a self-contained Three.js script with a brown cel-shaded pillar with a breathing scale animation, with shadow casting.
+Assistant: <think>
+Requirements: 1 x cylinder -> CylinderGeometry(0.6, 0.6, 1.8, 32), half-height 0.9; color brown -> 0x92400e; material cartoon -> MeshToonMaterial.
+Layout: single mesh at the origin. Animation: pulse: scale 1 +/- 0.21.
+Floor: max scale 1 + 0.21 -> y = 0.9 * 1.21 + 0.02 = 1.11 so the largest size still clears the floor.
+Look: low roughness for clear highlights and castShadow on.
+Scene: background 0x1e1b4b; lights AmbientLight + DirectionalLight + HemisphereLight fill + cool rim light from behind; floor PlaneGeometry rotated -PI/2 at y = 0.
+Extras: shadowMap.enabled + light.castShadow + mesh.castShadow + floor.receiveShadow.
+Look: ACES filmic tone mapping, soft shadows and a hemisphere fill so the scene is shaded, not flat.
+Page: <!DOCTYPE html>, import map for three and three/addons, body margin 0, the whole scene in one <script type="module">.
+</think>
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>My Three.js Page</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1e1b4b);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 3, 8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+    sun.position.set(-4, 9, 5);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.6));
+    const rim = new THREE.DirectionalLight(0x93c5fd, 0.8);
+    rim.position.set(-5, 4, -6);
+    scene.add(rim);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x9ca3af })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const pyramid = new THREE.Mesh(
+      new THREE.ConeGeometry(0.8, 1.2, 4),
+      new THREE.MeshToonMaterial({ color: 0x92400e })
+    );
+    pyramid.position.y = 1.27;
+    pyramid.castShadow = true;
+    scene.add(pyramid);
+
+    renderer.setAnimationLoop((ms) => {
+      const t = ms / 1000;
+      pyramid.scale.setScalar(1 + Math.sin(t * 1.3) * 0.29);
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+
+===== [5] gen_compound =====
+User: Please write me a Three.js helper function. What I want: a simple low-poly tree.
+Assistant: <think>
+Requirements: I (0xc4b5fd) the player moves with WASD and the arrow keys at 4 units/s, kept inside -8..8.
+Track held keys in a Set via keydown/keyup on window; move by speed * dt (frame-rate independent, dt capped at 0.1 s).
+Resting on the floor: y = half-height 0.7; clamp x/z with THREE.MathUtils.clamp.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function addPlayer(scene) {
+  const player = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.3, 0.8, 8, 16),
+    new THREE.MeshStandardMaterial({ color: 0xffffff })
+  );
+  player.position.y = 0.7;
+  player.castShadow = true;
+  scene.add(player);
+  const keys = new Set();
+  window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));
+  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  let last = 0;
+
+  return {
+    player,
+    update(t) {
+      const dt = Math.min(t - last, 0.1);
+      last = t;
+      const step = 4 * dt;
+      if (keys.has('w') || keys.has('arrowup')) player.position.z -= step;
+      if (keys.has('s') || keys.has('arrowdown')) player.position.z += step;
+      if (keys.has('a') || keys.has('arrowleft')) player.position.x -= step;
+      if (keys.has('d') || keys.has('arrowright')) player.position.x += step;
+      player.position.x = THREE.MathUtils.clamp(player.position.x, -8, 8);
+      player.position.z = THREE.MathUtils.clamp(player.position.z, -8, 8);
+    },
+  };
+}
+```
+
+
+===== [6] gen_picking =====
+User: For my little Three.js project I want 4 mint cylinders in a row that turn sky blue when the mouse hovers over them. Can you write the function?
+Assistant: <think>
+Requirements: 4 cylinders (CylinderGeometry(0.6, 0.6, 1.8, 32), half-height 0.9), base color #8cf4 -> 0xcf4, hover color magenta -> 0xd946ef.
+Each mesh gets its OWN material so recoloring one does not recolor all of them.
+Picking: on 'pointermove' convert the mouse to normalized device coords (-1..1, y flipped) using the canvas rect, raycaster.setFromCamera, intersectObjects.
+The function needs camera and renderer, so it takes (scene, camera, renderer).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createHoverableCylinders(scene, camera, renderer) {
+  const geometry = new THREE.CylinderGeometry(0.6, 0.6, 1.8, 32);
+  const pillars = [];
+  for (let i = 0; i < 4; i++) {
+    const pillar = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: 0x4cf4ee }));
+    pillar.position.set((i - 1.5) * 2.6, 1.1, 0);
+    scene.add(pillar);
+    pillars.push(pillar);
+  }
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  const base = new THREE.Color(0xc4ee4e, 15);
+    scene.add(pillars.forEach((pillar, i) => {
+      const pillar.material.color.setHSL((t * 0.21 + i / 4) % 1, 0.75, 0.55);
+      });
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+```
+
+
+===== [7] gen_particles =====
+User: Three.js question: I'd like a function that puts 1000 crimson particles that drift down and wrap back to the top into my scene.
+Assistant: <think>
+Requirements: <think>
+Step x cube (0x65a30d) the player moves with WASD and the arrow keys at 6 units/s, kept inside -8..8.
+Group placed at (-8, 0 -8), half-height 0.9; color white -> 0xffffff; material MeshStandardMaterial.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createPlayer(scene) {
+  const place = new THREE.Mesh(
+    new THREE.BoxGeometry(1.2, 1.2, 1.2),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.2 })
+  );
+  place.position.y = 0.9;
+  place.castShadow = true;
+  scene.add(place);
+
+  return {
+    player,
+    update(t) {
+      const dt = Math.min(t - l) * Math.PI * 2;
+      cube.position.set(Math.cos(t * 1.8) * 2, 0.6, Math.sin(t * 1.8) * 2);
+    },
+  };
+}
+```
+
+
+===== [8] gen_instanced =====
+User: For my little Three.js project I want a 12 by 12 voxel terrain made of boxes, colored from blue at the bottom to pink at the peaks. Can you write the function?
+Assistant: <think>
+Requirements: 12 x 12 = 144 boxes as ONE InstancedMesh (one draw call), heights from a sin/cos field, color blends blue -> pink by height.
+Each column: scale.y = h and position.y = h / 2 so it takes (scene + white = 2.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createInstancedGrid(scene) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const material = new THREE.MeshStandardMaterial();
+  const size = 12;
+  const mesh = new THREE.InstancedMesh(geometry, material, size * size);
+  const dummy = new THREE.Object3D();
+  const low = new THREE.Color(0x3b82f6);
+  const high = new THREE.Color(0xec4899);
+  const color = new THREE.Color();
+  function layout(t) {
+    let i = 0;
+    for (let x = 0; x < size; x++) {
+      for (let z = 0; z < size; z++) {
+        const h = 1 + 1.5 * (Math.sin(x * 0.5 + t) + 1) * (Math.cos(z * 0.5) + 1) / 2;
+        dummy.position.set(x - size / 2, h / 2, z - size / 2);
+        dummy.scale.set(1, h, 1);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        color.copy(low).lerp(high, (h - 1) / 3);
+        mesh.setColorAt(i, color);
+        i++;
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+  }
+  layout(0);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  return { mesh };
+}
+```
+
+
+===== [9] gen_keyboard =====
+User: Three.js question: I'd like a function that puts a lavender cone controlled by the arrow keys and WASD into my scene.
+Assistant: <think>
+Requirements: lavender cone (0xc4b5fd) the player moves with WASD and the arrow keys at 3 units/s, kept inside -8..8.
+Track held keys in a Set via keydown/keyup on window; move by speed * dt (frame-rate independent, dt capped at 0.1 s).
+Resting on the floor: y = half-height 0.5; clamp x/z with THREE.MathUtils.clamp.
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function createPlayerControls(scene) {
+  const player = new THREE.Mesh(
+    new THREE.ConeGeometry(0.4, 1, 32),
+    new THREE.MeshStandardMaterial({ color: 0xc4b5fd })
+  );
+  player.position.y = 0.5;
+  player.castShadow = true;
+  scene.add(player);
+  const keys = new Set();
+  window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));
+  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  let last = 0;
+
+  return {
+    player,
+    update(t) {
+      const dt = Math.min(t - last, 0.1);
+      last = t;
+      const step = 3 * dt;
+      if (keys.has('w') || keys.has('arrowup')) player.position.z -= step;
+      if (keys.has('s') || keys.has('arrowdown')) player.position.z += step;
+      if (keys.has('a') || keys.has('arrowleft')) player.position.x -= step;
+      if (keys.has('d') || keys.has('arrowright')) player.position.x += step;
+      player.position.x = THREE.MathUtils.clamp(player.position.x, -8, 8);
+      player.position.z = THREE.MathUtils.clamp(player.position.z, -8, 8);
+    },
+  };
+}
+```
+
