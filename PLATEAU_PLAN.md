@@ -1,0 +1,63 @@
+# Plateau plan: what to fix in the architecture (draft, 2026-12-06)
+
+Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Status: **proposal, nothing built yet.** Every claim below marked *hypothesis* is untested.
+
+## What "the plateau" is, in numbers
+
+Run 7 stages 1-5 (same model, 30 min each on fresh data):
+
+| | val (own set) | shuffle gap | long-cap bench (code / runs / pass) |
+| :--- | :---: | :---: | :---: |
+| run 5 | 0.2104 | +724% | 8 / 7 / 3 |
+| stage 2 | 0.1250 | +711% | 8 / 8 / 4 |
+| stage 3 | 0.1223 | +735% | 9 / 9 / 4 |
+| stage 4 | 0.1205 | +743% | 8 / 8 / 3 |
+| stage 5 (released) | 0.1442 (new set) | +721% | 9 / 8 / 3 |
+
+Loss keeps falling, but the two things that matter stay flat: how much the answer depends on the prompt (shuffle gap, `+700%` since run 5) and how many benchmark prompts are met exactly (`3-4/10`). Same failure list every run: the plan names the right colour / count, the code writes another; story names ignored; loops.
+
+Why the loss misleads: Three.js answers are mostly template tokens. The tokens that carry the request (colour hex, count, shape, name) are about 3% of answer tokens, so a 2% val gain says almost nothing about them.
+
+## Three honest facts before picking fixes
+
+1. **General English is mostly a token-budget problem, not an architecture problem.** Pretraining was 60 min, about 25M tokens, for a 1.5B-parameter model (about 0.02 tokens per parameter; compute-optimal is on the order of 20). No block design makes English fluent after 25M tokens. At `7,000` tok/s a billion tokens is about 40 hours. Options: a much smaller model that trains faster, or accept weak English. This is the one place where "it's architectural" is not the main story.
+2. **`WIPEs = 0` on the 1.5B**, so the WIPE shrink is not what loses the plan. Ruled out for this model.
+3. **The shuffle gap has not moved with 5 runs of more data, different mixes and LR.** That is real evidence the limit is in how the model can read the prompt, not in how much data it sees.
+
+## Where the prompt-to-answer path is weak (hypotheses to test first)
+
+The only mechanisms that carry a specific token from far back are (a) the per-channel exponential state (smooth, lossy) and (b) `knowledge.rs`. `knowledge.rs` today:
+
+- key = the **current single token**; the table keeps **one** position per token (the latest), recalls the state *after* that position, scaled by `1/(1 + age*0.0025)`.
+- That works for rare tokens (names, unusual identifiers) and fails for common ones: copying `0xf97316` starts at `0x`, which appeared dozens of times, so the lookup returns the *latest* `0x`, not the plan's colour.
+
+*Hypothesis H1:* this ambiguity is why plan -> code copy works for names / rare tokens but not for colour, count and shape.
+*Hypothesis H2:* the same lookup is a loop attractor: once a token pair repeats, the recall of its earlier continuation reinforces repeating it.
+*Hypothesis H3:* nothing tells the model which prompt tokens are worth carrying to the output (no "this was asked" signal), so names and counts are treated like any other context.
+
+## Step 0: diagnostics on the released checkpoint (no training, about 30-40 min)
+
+1. **Copy accuracy vs distance:** from the plan (`Requirements:` line) to the code, how often each attribute token is reproduced, bucketed by token distance and by token commonness. Tests H1.
+2. **Recall ablation at inference:** zero the `knowledge.rs` recall (engine flag) and re-run the loop prompts and the bench. If loops vanish, H2 holds; if the bench collapses, `knowledge.rs` is carrying the copying.
+3. **Which attribute tokens fail:** per-token loss on marked spans only (the attr-weight marks already exist), so we track the 3% that matter instead of val.
+
+Gate for building anything below: diagnostics must point at the mechanism.
+
+## Candidate fixes (all keep the "no token-to-token attention" rule)
+
+- **A. Induction v2 (`knowledge.rs` v3).** Key = hash of the last 2-3 tokens (1-token fallback), hashed table (e.g. 64K buckets), keep the latest 2-4 positions per bucket, learned score picks between them. O(1) per token, no attention matrix. Targets H1 (and partially H2).
+- **B. Copy bias head.** A per-layer (or final-layer only) table over the vocab, written when a prompt token is read (`table[tok] += learned gate(state)`, constant 6,144 floats), read into the output logits through a learned projection. Pointer-generator behaviour with constant cost per token. Targets H3 (names, counts, colours get boosted when they were in the prompt).
+- **C. Anti-loop recall gate.** Recall confidence is damped by how recently the same recall fired (a small per-layer counter), plus **self-rollout unlikelihood training**: sample from the model, penalise repeated n-grams in its own samples. Targets H2. Self-sampling is not external distillation, but it is a new kind of data, so it needs Talmeez's OK first.
+- **D. (parked)** Cosmic Attention slots / Attention Storage Bus: already tested in Phase 0 and worse at 50M; stays paused.
+
+## How to test (the Phase 0 method, 50M A/B, 12 min each)
+
+Same data (`cosmic_omni_v6`), same seed, same wall-clock. Metrics: **shuffle gap**, **drill attribute accuracy** (`tools/drill_accuracy.py`), **loop rate** (repeated 8-gram share in 20 samples), **needle recall**, tok/s. Order: baseline, A, B, C, then the best two combined. A change must beat the baseline on shuffle gap or drill accuracy by a clear margin without losing needle recall or more than 15% speed, or it is dropped.
+
+## Getting a winner into the 1.5B
+
+New modules are added as **residual branches with zero-initialised output** (like the `RBIA` bias section), so the released checkpoint still loads and starts as the identical model, then a short post-training run teaches the new path. New checkpoint section, old files keep working. A from-scratch retrain is only needed if the A/Bs say the old structure cannot be patched.
+
+## Time
+
+About 2h40 left today (hard stop 21:00): Step 0 diagnostics today; implement A and B in the engine and run the 50M A/Bs today or next session; the 1.5B patch run is a next-session item.
