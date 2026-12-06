@@ -28,6 +28,28 @@ When the model needs to remember something, it asks a question ("what colour did
 
 Cost per token is constant: `P` label comparisons plus attention over `k x C` tokens (about 40,000 multiply-adds per layer at the defaults), no matter how long the text is. It is attention, but over a few dozen tokens chosen by the model, never over the whole context.
 
+## Plain-English glossary (the terms that were used earlier)
+
+- **Vector:** a list of numbers that describes something (a token, an idea). Here a list of 128 numbers, like 128 dial settings. Two things with similar meaning have similar dial settings.
+- **Matrix memory (rejected):** one grid of numbers where every fact is written on top of the others, like writing many notes on the same sheet in the same spot. You can read a note back, but the others bleed into it, so recall is blurry.
+- **Table (today's `knowledge.rs`):** a list indexed by the token's own name ("the last place the word `0x` appeared"). Exact, but only knows token names, so it is stuck to the tokenizer and only remembers the latest place.
+- **Address Rooms (the idea I wrote earlier):** instead of using the token's name as the address, the model invents its own address for each memory, like drawer labels it makes up. The address has two parts, a row label and a column label picked from two short lists of 64 labels (the "codebooks"), which gives `64 x 64 = 4,096` drawers from only 128 labels. "Straight-through" is just the training trick that lets the model learn which label to pick, and "codebook collapse" would mean it only ever uses a few drawers. Superseded by the box shelf and the pool below, which need no addresses at all.
+- **Router:** the part that decides which room or box to open.
+- **Summary / label:** a short description of a box's content, used only to find the box.
+- **Top-k and softmax:** pick the best few matches, then blend them by how well they match.
+
+## Cosmic Pool: one big room (Talmeez, 2026-12-06; Rooms scrapped)
+
+**The idea in plain English:** drop the many rooms. There is **one big pool of context**. Every token goes into it. The pool has a fixed size; when it is full, the model **discards the entries it no longer needs** and keeps the ones that matter. Each entry has the same learned strength as a box on the shelf: reading it brightens it, not using it dims it, and the dimmest entry is the one that makes way for a new token.
+
+**How it relates to the slots:** this is the same design with the box size set to 1 token (`C = 1`). Slots (`C = 8` or `64`) group tokens into boxes; the pool keeps each token on its own.
+
+**What it simplifies:** no labels or two-step finding (open the best boxes, then look inside). Each entry carries its own finding handle, and the model looks across the whole pool directly. Exact recall, no summaries, no rooms to route between.
+
+**What it costs, honestly:** that is real attention, just over a bounded pool instead of over all earlier text. Per token and per layer the model compares its question with every entry in the pool: with a 2,048-entry pool and a 128-wide handle that is about 260,000 multiply-adds per layer, about 3 million per token over 12 layers, roughly 1% of the 307 million the experts already do (back-of-envelope, to be measured). It does not grow with context length because the pool is a fixed size. In training it costs like ordinary attention over a 2,048-token window (a fused kernel is needed). It also gives up the "no `Q x K^T` attention" rule in its strict form; Talmeez's decision, on the grounds that a fixed-size pool with learned discarding is native to Cosmic and constant cost.
+
+**A/B arms (50M, 12 min each):** baseline; **Pool `C = 1`**; Slots `C = 8`; Slots `C = 64`. Pool vs Slots decides whether the box grouping earns its complexity. Pool size is a flag (`P = 1,024 / 2,048`, with a long-context arm where the filler is longer than the pool, to test the discarding).
+
 ## What it replaces
 
 - **`knowledge.rs`** (the token lookup table): gone. Slots find things by label, not by token id, so there is no vocabulary limit and nothing is tied to the tokenizer.
@@ -47,7 +69,7 @@ Phase 0 (`COSMIC_V2.md`) had 64 slots that the model **wrote to by content** eve
 
 ## Tests (50M A/B, 12 min each, same data and seed)
 
-Arms: **baseline** (table + WIPE as today), **Slots `C = 8`**, **Slots `C = 64`**, **Rooms + table** (parity), **Rooms + Address codes**. Metrics: needle recall (must stay at the baseline's level), a **fade test** (key fact early, filler longer than the shelf, then ask for it), drill attribute accuracy, prompt-shuffle gap, loop rate, tok/s, plus slot-use and strength diagnostics. A design stays only if it beats the baseline on drills or the shuffle gap, matches needle recall, and costs at most 20% speed.
+Arms: **baseline** (table + WIPE as today), **Pool `C = 1`**, **Slots `C = 8`**, **Slots `C = 64`**. (Rooms arms dropped: Rooms are scrapped.) Metrics: needle recall (must stay at the baseline's level), a **fade test** (key fact early, filler longer than the shelf, then ask for it), drill attribute accuracy, prompt-shuffle gap, loop rate, tok/s, plus slot-use and strength diagnostics. A design stays only if it beats the baseline on drills or the shuffle gap, matches needle recall, and costs at most 20% speed.
 
 ## For the released 1.5B
 
