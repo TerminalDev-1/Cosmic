@@ -2,7 +2,25 @@
 
 Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Idea by Talmeez. Branch `cosmic-evo-v3`. Planning only, nothing built.
 
-## Naming and structure (rev. 2, Talmeez 2026-12-06): Cosmic Context + Star Slots
+## DECISION (rev. 3, Talmeez 2026-12-06): Cosmic Context only, tokens read it directly. Star Slots dropped from the lead design.
+
+**Why:** the star-slot crew turns the model into a clerk that has to go ask the waiting room whether they are done yet: every token waits on a middleman that re-reads the context for it. That is extra cost, extra moving parts and one more thing the loss has to teach. Talmeez's call: **Cosmic never needed exact recall. What it needs is Cosmic Context.**
+
+**The design now:**
+- **One Cosmic Context** per layer: a fixed-size, self-cleaning window of entries (strength brightens on use, dims otherwise, the dimmest makes way when full).
+- **Tokens read the context directly.** The current token's question is compared with every entry and it takes what matches. No crew, no middleman.
+- **The context reads tokens directly.** Every new token writes its own entry, and entries update from the tokens that read them (a read brightens the entry). Traffic goes both ways, token to context and context to token, with nothing in between.
+- **Cost about 1%:** a 2,048-entry context with a 128-wide handle is about 260,000 multiply-adds per layer, about 3 million per token over 12 layers, against the 307 million the experts already do (back-of-envelope, to be measured). Constant per token, no growth with length.
+- **Exact recall is no longer a requirement.** The context is a soft, self-cleaning memory, not a lookup that must return the identical token. The old gate "keep needle recall at 100%" is **demoted to a diagnostic** (we still measure it and report it honestly, it just does not veto the design). Gates that decide the design: prompt-shuffle gap and drill accuracy up, loops down, speed cost <= 20%.
+- **Replaces `knowledge.rs` and the hard-coded WIPE**, as before. Honest risk, written down so it is not forgotten: Step 0 showed the released model leans hard on `knowledge.rs` recall, so the replacement must be taught in with the old path handed over gradually (zero-initialised branch + path dropout), not ripped out of the 1.5B in one go.
+
+**Star Slots:** moved to "optional comparison arm, only if direct read plateaus". Not built first. PromptReader stays an independent item (or, later, one reserved region of the context).
+
+**Test plan (replaces "test both"):** 50M A/B, 12 min each on `cosmic_omni_v6`: baseline vs **Cosmic Context direct read** (lead). The Star Slots arm is run only if the lead arm shows a clear gap it might close. Kernels do not exist yet, so the first test is the real engine build (forward, chunk-replay backward, CPU reference, self-test, decoder support, `CCTX` trailing checkpoint section). A throwaway PyTorch scouting script (`tools/ctx_scout.py`, synthetic fact-recall task) exists but is **uncommitted scouting only** and decides nothing.
+
+Everything below this block is the earlier drafts. Where they say star slots are the lead, or that needle recall must stay at 100%, this block wins.
+
+## Naming and structure (rev. 2, Talmeez 2026-12-06): Cosmic Context + Star Slots (superseded by rev. 3 above)
 
 Two parts, two names. Earlier sections below used "slots" for storage boxes and "pool" for the big store; those names are replaced:
 
