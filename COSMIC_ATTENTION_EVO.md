@@ -2,6 +2,22 @@
 
 Copyright (c) 2026 Talmeez Ahmad (Apache-2.0). Idea by Talmeez. Branch `cosmic-evo-v3`. Planning only, nothing built.
 
+## Naming and structure (rev. 2, Talmeez 2026-12-06): Cosmic Context + Star Slots
+
+Two parts, two names. Earlier sections below used "slots" for storage boxes and "pool" for the big store; those names are replaced:
+
+- **Cosmic Context** = the big context window (what I called the pool). A very large store of everything so far, one entry per token, fixed size. Entries have a learned strength: used entries brighten, unused ones dim, and the dimmest is discarded when the context is full. This is the memory; it keeps exact tokens.
+- **Star Slots** = the attention (what I earlier called slots, but as readers, not storage boxes). A small crew of slots (default 64 per layer) that stay awake the whole time. Each star slot keeps a short note of **what it is looking for and what it found**, goes through the Cosmic Context to pick out what matters, and updates its note. Tokens do not read the context token by token; they ask the star slots.
+- **"Our attention, not normal attention":** normal attention makes every token compare itself with every earlier token (cost grows with the square of the length). Here tokens only talk to a **fixed small crew**, and the crew only reads a **fixed-size, self-cleaning context**: cost per token stays constant, and nothing is token-to-token.
+
+Plain-English picture: the Cosmic Context is a big notebook that tidies itself (old unused lines fade out). The star slots are a small team of readers who sit over the notebook. One reader might keep re-reading what the prompt asked for ("two orange cones"), another might track what the code has written so far. Nobody assigns those jobs; the model learns them. When a token needs to know something, it asks the team, not the whole notebook.
+
+**Why this is not the Phase 0 Cosmic Attention again:** Phase 0 had slots that had to *carry* everything they knew in their own blended state (needle recall fell from `100%` to `14.55%`). Star slots only carry *what to look for*; the exact content lives in the Cosmic Context, so recall can stay exact.
+
+**Cost (honest, back-of-envelope, to be measured):** tokens asking the crew is cheap. The crew reading the context is the expensive part: it grows with (number of star slots) x (context size). Reading every entry costs about 0.8 billion multiply-adds per token at 64 slots x 8,192 entries (2.6x what the experts do), so the crew has to read **sparsely**: score entries with a small 16-number sketch, pick the best few and read those in full, and/or refresh the slots only every 8 tokens. Target: at most +20-30% compute per token. The earlier "about 1%" figure only holds if a single token reads the context directly with no crew.
+
+**A/B arms (50M, 12 min each):** baseline; **Cosmic Context + direct read** (tokens read the context themselves, no star slots: the cheap safe arm); **Cosmic Context + Star Slots** (tokens only ask the crew: the pure Cosmic attention); **both together**. The comparison decides whether the crew earns its extra cost. PromptReader (`PLATEAU_PLAN.md`, E) is the special case of one star slot that reads the prompt; if star slots work, E is built in, not separate.
+
 ## The idea in plain English
 
 Think of the model's long-term memory as a **shelf of small boxes** ("slots"). Each box holds a short stretch of the text, for example the last 8 words' worth of tokens (or 16, or 64: the size is a setting). As the text gets longer, **new boxes get made** and put on the shelf. Each box has a **strength**, like how bright a light is. Every time the model **uses** a box (reads something from it), the light gets brighter. Every step that a box goes unused, the light **dims a little**. The shelf only has so many spots, so when it is full a new box takes the spot of the dimmest one. Boxes that keep being useful (the line that says "two orange cones") stay on the shelf as long as they matter; boxes that never get used (greetings, filler) fade and get replaced.
