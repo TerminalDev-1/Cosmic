@@ -44,6 +44,23 @@ Per-token cost: one `D -> KN_D` projection (exists), 64 dot products of width 12
 - **Safe patch into released checkpoints:** the rooms branch is added as a parallel residual `ctx_rooms * g` with `g = 0` at initialisation; the old `knowledge.rs` path stays. The released `CSM2A-1.5B-2026-12-06-1731` therefore loads and behaves identically, then a short post-training run teaches the new path. New trailing checkpoint section `ROOM`; older readers ignore it.
 - PromptReader (`PLATEAU_PLAN.md`, candidate E) is separate and can be combined later: the registers say what was asked, Rooms supply the exact tokens.
 
+## Retiring `knowledge.rs` (Talmeez: it is a lookup table, a patch, not native)
+
+**Why retire it (besides taste):** it is indexed by *token id* (`key_pos[6144]`, a hard `8,192`-vocab limit in on-chip memory), so it is tied to the tokenizer and cannot hold anything that is not an exact token match. **Why it cannot just be deleted:** Step 0 (`PLATEAU_PLAN.md`) showed the model reads nearly everything it carries from the prompt through it (drill attribute accuracy `88% -> 25%` with recall off, benchmark `9/8/3 -> 0/0/0`). Rooms as drawn above still contain a `token -> slots` table inside each room, so on their own they wrap the lookup table, they do not remove it.
+
+**Native replacement: each room is a small fast-weight associative memory.** Instead of `room_tab` + `room_val`, a room holds one matrix `M_r` (`KN_D x KN_D`, 32 KB bf16; 2 MB per layer for 64 rooms), updated by the delta rule as tokens arrive and read by content:
+- write: `M <- M + beta * (v_t - M k_t) k_t^T` (the `- M k_t` term overwrites whatever that key held, so "latest wins" like today), with `k_t = norm(W_k h_{t-1})` (key from the *previous* step, the induction construction), `v_t = kn_in(h_t)`, `beta` a learned gate;
+- read: `ctx = sum over selected rooms of M_r q_t`, `q_t = norm(W_q h_t)`, rooms selected by the summary router as above.
+- A `128 x 128` matrix holds about `128` clean bindings, which is exactly the room size `S = 128`: one room, one matrix, about one binding per token. No token ids, no vocabulary limit, no tables; the router + links (V2) decide which matrices to read. Cost per token: one `128 x 128` outer-product update (current room) and `k` matrix-vector reads, about 64K MACs per layer, still constant.
+
+**Risk, stated plainly:** associative matrices are fuzzier than an exact table (superposition noise), and recurrent/associative memories are known to be weaker than attention or tables at exact copying and needle recall. Needle recall (`100%` today with the table) and the drill accuracy are the gates; if the matrix room cannot match them, the table stays inside the rooms.
+
+**Staged removal (no cliff):**
+1. **V1-table:** Rooms with the token table inside (parity with today, fastest to build).
+2. **V1-matrix:** same Rooms, delta-rule matrices instead of tables, 50M A/B against V1-table on needle, drills, shuffle gap, loops, speed.
+3. If matrix >= table: delete `knowledge.rs`, `key_pos`, `kn_*` kernels and the `8,192`-vocab limit; if not, keep the table inside the rooms and say so.
+4. **For the 1.5B:** recall cannot be dropped in one step (Step 0). Train with **path dropout**: the old `knowledge.rs` path is switched off for a growing share of steps (`0 -> 100%` over the post-training run, per-step, self-contained, no external model), so the model learns to rely on the rooms; at 100% the old path is removed from the checkpoint. A hand-over run, not a zero-init patch.
+
 ## Engine (inference)
 
 The Cosmic Inference Engine decoder needs the same state (`room_val`, `room_tab`, `room_sum`, `room_cnt`, links) and a one-token rooms kernel; equivalence gate as for engine v1 (decoder logits vs the training forward on long contexts, argmax equal).
@@ -51,7 +68,7 @@ The Cosmic Inference Engine decoder needs the same state (`room_val`, `room_tab`
 ## Tests and gates
 
 1. **Self-tests at start-up:** rooms kernel vs a CPU reference (forward and backward finite differences), packing-reset test (state does not leak across packed examples), decoder-vs-forward equivalence.
-2. **50M A/B (12 min each, `cosmic_omni_v6`, same seed and data, same wall clock):** baseline; Rooms V1; Rooms V2; later + PromptReader.
+2. **50M A/B (12 min each, `cosmic_omni_v6`, same seed and data, same wall clock):** baseline; Rooms V1-table; Rooms V1-matrix; Rooms V2 (links) on the better of the two; later + PromptReader.
 3. **Metrics:** prompt-shuffle gap, drill attribute accuracy (`tools/drill_accuracy.py`), loop rate (share of repeated 8-grams in 20 samples), needle recall (must not drop; Phase 0 slots dropped it from 100% to 14.55%), `tok/s`, a **room-hit diagnostic** (which room supplied each attribute copy, how often links were followed).
 4. **Gate:** keep a variant only if it beats the baseline by a clear margin on shuffle gap or drill accuracy, keeps needle recall at baseline, and costs at most 20% speed. V2 must beat V1 to stay.
 5. Then the 1.5B patch run (30 min) and the benchmark + drill + HTML QA as for the release.
