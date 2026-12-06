@@ -1,0 +1,112 @@
+BPE Corpus: ..\data\csm2a_v1_train.txt | train=37.35M toks (1.82 chars/tok) | val=1.25M toks | vocab=6144 | prep=0.56s
+[CQ] Cosmic Quantization on by default (--no-cq to turn off) + 4-bit momentum
+=============================================================================
+COSMIC v0.7 [1.5B | Sparse MoE 14E/Top-2] — Pure Rust + Native CUDA (ZERO PyTorch!)
+  Tokenizer: BPE-6144 (1.82 chars/tok) | Cosmic Quantization: 4-bit palette FFN/experts (0.53 B/p GPU) + INT8 masters in host RAM | Cosmic Opt v4 (Pinned-RAM, Accum=1, LR=2.3e-4->7.6e-6)
+  Shape: L=12 | D=1536 | F_exp=1792 | KN_D=128 | Batch=1x1024x1 (1024 eff toks/step)
+=============================================================================
+  [CQ] Cosmic Quantization: FFN/experts on the GPU as 4-bit palette codes (661.5 MB codes + 41.3 MB scales, 336 palettes) | INT8 masters in pinned RAM (1323.0 MB)
+Total Params: 1496097792 (1496.10M) | Active/Tok: 307.01M | Cosmic Opt v4: 802.57 MB (0.56 B/p) | VRAM: 2340.5 MB (2.29 GB)
+  [RESUMED] Loaded checkpoint ..\cosmic\csm2a_1p5b_r7s4.ccosmic @ step=4008
+  knowledge.rs lookup: INDUCTION (state right after the previous occurrence; fixed)
+
+=== Live Inference Mode [1.5B | Sparse MoE 14E/Top-2] ===
+  [ENGINE] prompt 0: prefill 23 tokens 0.09s, generated 236 tokens in 0.53s (448.7 tok/s)
+
+<<<COSMIC_SAMPLE 0>>>
+User: Hey there, who are you?
+Assistant: I'm CSM2A-1.5B, a language model built by Talmeez Ahmad. I'm the first model trained on CSM2A, the second generation of the Cosmic architecture, written from scratch in pure Rust and CUDA. CSM2A-1.5B has about 1.5 billion parameters. It's a sparse mixture of experts: each layer has 14 experts and each token only uses 2 of them, so only about 0.3 billion parameters do the work for any one token.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 1: prefill 29 tokens 0.06s, generated 75 tokens in 0.17s (448.5 tok/s)
+
+<<<COSMIC_SAMPLE 1>>>
+User: Who made you, and how big are you?
+Assistant: I'm CSM2A-1.5B, part of Talmeez Ahmad's Cosmic family of models, and the first one trained on the CSM2A architecture.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 2: prefill 47 tokens 0.10s, generated 400 tokens in 0.90s (446.3 tok/s)
+
+<<<COSMIC_SAMPLE 2>>>
+User: Write a short story about a fox named Pip who finds a lantern.
+Assistant: Once upon a time, there was a little girl named Amy. She loved to play with her favorite toy, a small toy car. She loved to play with her toys and eat it all day long.
+One day, Amy's mom told her to be careful with the toys. Amy wanted to play with the toys and have fun. Amy's mom said, "Be careful, Amy! The toy is very nice and share your toys with others." Amy smiled and said, "Thank you, Amy! You are a good boy to play with your toys and your toys too." Amy was sad and angry. She played with her toys and had lots of fun. They played with the toys and had lots of fun.
+After playing, Am
+<<<COSMIC_END>>>
+  [ENGINE] prompt 3: prefill 21 tokens 0.05s, generated 400 tokens in 0.90s (446.4 tok/s)
+
+<<<COSMIC_SAMPLE 3>>>
+User: Tell me a short story.
+Assistant: Once upon a time, there was a big lake. In the lake lived a little girl named Lily. She loved to play with her toys and eat them. One day, she saw a big box in the living room. She wanted to play with it, but she was scared.
+Lily asked her mom, "Can I play with the big ball, please?" Her mom said, "Yes, you can have the ball. But you have to be careful with the ball." The little boy was sad. He was sad and angry. He wanted to play with the ball.
+Lily and the little boy played with the ball all day. They had so much fun together. They had lots of fun. The sun was shining, and the little boy was happy. Th
+<<<COSMIC_END>>>
+  [ENGINE] prompt 4: prefill 28 tokens 0.06s, generated 188 tokens in 0.42s (449.3 tok/s)
+
+<<<COSMIC_SAMPLE 4>>>
+User: Why is the sky blue during the day?
+Assistant: I'm sorry, but as an AI language is a kind of storing in the world. It is important to create a desky of what is in the world. It is important to understand the questions of the world, and it is important to be safe and discussing the right things that are we can be discussing and happiness and the discussion.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 5: prefill 35 tokens 0.08s, generated 92 tokens in 0.21s (446.6 tok/s)
+
+<<<COSMIC_SAMPLE 5>>>
+User: Write a Python function to check if a string is a palindrome.
+Assistant: def is_palindrome(string):
+    # Reverse string 
+    reversed_string = string[::-1]
+    if string == reversed_string:
+        return True
+    else:
+        return False
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 6: prefill 43 tokens 0.09s, generated 66 tokens in 0.15s (444.3 tok/s)
+
+<<<COSMIC_SAMPLE 6>>>
+User: Write a JavaScript function that returns the sum of all numbers in an array.
+Assistant: def sum_of_first_sum(arr):
+    total = 0
+    for i in range(len(arr)):
+        total += arr[i]
+    return total
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 7: prefill 67 tokens 0.15s, generated 86 tokens in 0.19s (442.8 tok/s)
+
+<<<COSMIC_SAMPLE 7>>>
+User: Maya has 14 apples. Liam gives Maya 9 more apples at the park. How many apples does Maya have now?
+Assistant: <think>
+Start <think>
+A with 30 apples.
+After receiving 7 more: 30 + 7 = 42.
+After giving away 4: 41 - 4 = 34.
+</think>
+Maya has 34 apples now.
+
+<<<COSMIC_END>>>
+  [ENGINE] prompt 8: prefill 54 tokens 0.12s, generated 400 tokens in 0.90s (443.9 tok/s)
+
+<<<COSMIC_SAMPLE 8>>>
+User: Write a Three.js helper function that adds 5 red metallic spheres in a row that spin.
+Assistant: <think>
+Requirements: 5 x sphere -> SphereGeometry(0.75, 32, 16), radius 0.75; color red -> 0xdc2626; material metallic -> MeshStandardMaterial metalness 0.6.
+Layout: row of 5 along x, spacing 1.7. Animation: static.
+Floor: resting on the floor: y = half-height 0.75.
+Look: low roughness for clear highlights and castShadow on.
+Return { balls } from spawnSpheres(scene).
+</think>
+```javascript
+import * as THREE from 'three';
+
+export function spawnSpheres(scene) {
+  const geometry = new THREE.SphereGeometry(0.75, 32, 16);
+  const material = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.6 });
+  const balls = [];
+  for (let i = 0; i < 5; i++) {
+    const ball = new THREE.Mesh(geometry, material);
+    ball.position.set((i - 2) * 1.7, 0.75, 0);
+    ball.castShadow = true;
+    scene.add(ball);
+    balls.push
+<<<COSMIC_END>>>
