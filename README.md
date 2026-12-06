@@ -128,4 +128,4 @@ cargo run --release --features gpu -- --preset 50m --bpe
 
 ---
 
-<sub>p.s. it stopped keeping notes. now it travels light. [`CSM-V?`](https://huggingface.co/VoidOSS/CSM-V)</sub>
+**Released:** [`CSM2A-1.5B`](https://huggingface.co/VoidOSS/CSM2A-1.5B) (run 7 stage 5, `CSM2A-1.5B-2026-12-06-1731`), a 1.5B sparse MoE trained from scratch on one 8 GB GPU. Its card keeps the old teaser story at the bottom.

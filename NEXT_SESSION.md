@@ -6,7 +6,7 @@ Branch: `cosmic-v2`. Everything below is committed and pushed. gpupc is idle.
 
 - **Naming:** run numbers = old stage numbers. Run 1 = pretraining (`1821`); runs 2+ = post-training (never
   "fine-tuning"): run 2 `1904`, run 3 `2014`, run 4 `2130`, run 5 `2224` (Talmeez, 2026-12-05).
-- **Resume target:** `CSM2A-1.5B-2026-12-05-2224.ccosmic` (run 5, step 2516, val `0.2104` on `csm2a_v5`). Flags:
+- **Resume target (updated 2026-12-06):** `CSM2A-1.5B-2026-12-06-1731.ccosmic` (run 7 stage 5, step 4399, released on `VoidOSS/CSM2A-1.5B`; Talmeez: final, what is left is architectural). Older note: run 5 `CSM2A-1.5B-2026-12-05-2224.ccosmic` (step 2516, val `0.2104` on `csm2a_v5`). Flags:
   `--preset 1.5b --aligned --pack --batch 4 --seq 2048 --accum 4 --eval-examples 256 --step-stats <csv>` (spike fixes,
   routing bias and router 0.1x LR are on by default) `--attr-weight 3` (needs a marked corpus). Peak LR: run 3 `7.0e-5`,
   run 4 `5.0e-5`, run 5 `4.0e-5` (too hot: running val crept up at the peak). **Run 6 plan:** `--lr 2.5e-5 --decay-frac
