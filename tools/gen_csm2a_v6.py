@@ -204,6 +204,7 @@ def main():
     ap.add_argument("--n-drills", type=int, default=3000)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--seed", type=int, default=2026_12_05_13)
+    ap.add_argument("--name", default="csm2a_v6", help="output file prefix (csm2a_v7a ... for the 2-hour run sets)")
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
     seen = {json.loads(l) for l in open(a.banned, encoding="utf-8") if l.strip()}
@@ -215,7 +216,7 @@ def main():
     pairs, st = make_pairs(a.n_pairs, seen, a.three_root, a.out_dir)
     drills = make_drills(a.n_drills, rng_global, seen)
     for name, rows in (("threejs", three), ("contrast", contrast), ("format", fmt), ("pairs", pairs), ("drills", drills)):
-        with open(os.path.join(a.out_dir, f"csm2a_v6_{name}.jsonl"), "w", encoding="utf-8") as fo:
+        with open(os.path.join(a.out_dir, f"{a.name}_{name}.jsonl"), "w", encoding="utf-8") as fo:
             for r in rows:
                 fo.write(json.dumps(r) + "\n")
     kinds = {}
@@ -224,7 +225,7 @@ def main():
     json.dump(dict(threejs=len(three), threejs_kinds=kinds, threejs_harness_fail=f1, contrast_groups=len(contrast) // 3,
                    contrast_groups_failed=f3, style=T.STYLE, format_pairs=len(fmt) // 2,
                    format_harness_fail=f2, pairs=len(pairs), pair_stats=st, drills=len(drills), seed=a.seed),
-              open(os.path.join(a.out_dir, "csm2a_v6_gen_stats.json"), "w"), indent=2)
+              open(os.path.join(a.out_dir, f"{a.name}_gen_stats.json"), "w"), indent=2)
     print("done", flush=True)
 
 

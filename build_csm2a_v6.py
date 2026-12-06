@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--tok-replay-v5", type=float, default=1.2e6)
     ap.add_argument("--tok-replay-v1", type=float, default=0.9e6)
     ap.add_argument("--seed", type=int, default=2026_12_05_14)
+    ap.add_argument("--name", default="csm2a_v6", help="corpus name / gen-file prefix (csm2a_v7a ... for the 2-hour run sets)")
     a = ap.parse_args()
     t0 = time.time()
     rng = random.Random(a.seed)
@@ -100,9 +101,9 @@ def main():
         return [g for g in groups if all(prompt_of(r["text"]) not in old_prompts and prompt_of(r["text"]) not in held
                                          and fit(r["text"]) for r in g)]
 
-    three, drills = load_gen("csm2a_v6_threejs.jsonl"), load_gen("csm2a_v6_drills.jsonl")
-    fmt_groups, pair_groups = load_groups("csm2a_v6_format.jsonl", 2), load_groups("csm2a_v6_pairs.jsonl", 3)
-    con_groups = load_groups("csm2a_v6_contrast.jsonl", 3)
+    three, drills = load_gen(a.name + "_threejs.jsonl"), load_gen(a.name + "_drills.jsonl")
+    fmt_groups, pair_groups = load_groups(a.name + "_format.jsonl", 2), load_groups(a.name + "_pairs.jsonl", 3)
+    con_groups = load_groups(a.name + "_contrast.jsonl", 3)
     print(f"[gen] three {len(three)} contrast groups {len(con_groups)} format pairs {len(fmt_groups)} "
           f"pair groups {len(pair_groups)} drills {len(drills)} "
           f"({time.time() - t0:.0f}s)", flush=True)
@@ -171,7 +172,7 @@ def main():
     val = [e for e in val if e not in leak]
     rng.shuffle(val)
     os.makedirs(a.out_dir, exist_ok=True)
-    trp, vap = os.path.join(a.out_dir, "csm2a_v6_train.txt"), os.path.join(a.out_dir, "csm2a_v6_val.txt")
+    trp, vap = os.path.join(a.out_dir, a.name + "_train.txt"), os.path.join(a.out_dir, a.name + "_val.txt")
     open(trp, "w", encoding="utf-8", newline="\n").write("\n\n".join(train) + "\n")
     open(vap, "w", encoding="utf-8", newline="\n").write("\n\n".join(val) + "\n")
     toks = dict(threejs=t_three, contrast=t_con, format_pairs=t_fmt, pairs=t_pairs, drills=t_drills, python=t_py,
@@ -196,7 +197,7 @@ def main():
         train_mb=round(os.path.getsize(trp) / 1e6, 2), val_mb=round(os.path.getsize(vap) / 1e6, 2),
         seconds=round(time.time() - t0, 1),
     )
-    json.dump(summary, open(os.path.join(a.out_dir, "csm2a_v6_stats.json"), "w"), indent=2)
+    json.dump(summary, open(os.path.join(a.out_dir, a.name + "_stats.json"), "w"), indent=2)
     print(json.dumps(summary, indent=2))
 
 
