@@ -45,10 +45,19 @@ Gate for building anything below: diagnostics must point at the mechanism.
 
 ## Candidate fixes (all keep the "no token-to-token attention" rule)
 
-- **A. Induction v2 (`knowledge.rs` v3).** Key = hash of the last 2-3 tokens (1-token fallback), hashed table (e.g. 64K buckets), keep the latest 2-4 positions per bucket, learned score picks between them. O(1) per token, no attention matrix. Targets H1 (and partially H2).
+- **A. Induction v2 (`knowledge.rs` v3) - superseded by Rooms below.** Key = hash of the last 2-3 tokens (1-token fallback), hashed table (e.g. 64K buckets), keep the latest 2-4 positions per bucket, learned score picks between them. O(1) per token, no attention matrix. Targets H1 (and partially H2).
 - **B. Copy bias head.** A per-layer (or final-layer only) table over the vocab, written when a prompt token is read (`table[tok] += learned gate(state)`, constant 6,144 floats), read into the output logits through a learned projection. Pointer-generator behaviour with constant cost per token. Targets H3 (names, counts, colours get boosted when they were in the prompt).
 - **C. Anti-loop recall gate.** Recall confidence is damped by how recently the same recall fired (a small per-layer counter), plus **self-rollout unlikelihood training**: sample from the model, penalise repeated n-grams in its own samples. Targets H2. Self-sampling is not external distillation, but it is a new kind of data, so it needs Talmeez's OK first.
 - **D. (parked)** Cosmic Attention slots / Attention Storage Bus: already tested in Phase 0 and worse at 50M; stays paused.
+
+## Talmeez's design: Rooms (replaces candidate A, 2026-12-06)
+
+`knowledge.rs` becomes **R rooms** (default `R = 64`, room size `S = 256`, flag for 512). Tokens fill room 1; when it holds `S` tokens the next room starts. Every room keeps its own `token -> position` table and the recall vectors of its `S` positions. **WIPE is unchanged** (it still compacts the live recurrent state every 128 tokens); the rooms are the long-term record that recall reads. A lookup returns **one candidate per room** (latest occurrence inside that room), so up to `R` candidates per token instead of one; a learned score over those candidates (still no `Q x K^T` over the whole context) picks / mixes them, with the existing age freshness.
+
+- Cost: tables `R x 6,144` int16 (about 0.8 MB per layer), vectors `R x S x KN_D` bf16 (about 4 MB per layer at 64 x 256 x 128), about 48 MB for 12 layers; per-token work constant (`R` table reads + `R` scores).
+- Training reaches only `T / S` rooms (2,048 / 256 = 8): rooms beyond that need long-context data. Use 8 rooms for the A/B; the other 56 are free capacity for long contexts later.
+- Open points for Talmeez: does a new room start with an empty table or inherit the previous one; what happens when all `R` rooms are full (overwrite the oldest vs compact); how the rooms relate to the regression (copying is covered, forgetting of general text is not obviously).
+- Test: same 50M A/B as below, plus a **room-hit diagnostic** (for each attribute-token copy, which room supplied it). Needs CUDA forward + chunk-replay backward, a CPU reference and a self-test, like `knowledge.rs` today.
 
 ## How to test (the Phase 0 method, 50M A/B, 12 min each)
 
