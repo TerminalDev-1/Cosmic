@@ -1,5 +1,5 @@
 {
- "model": "CSM2A-1.5B: run 5, run 6X, run 7 stages 1-4 (1800-token cap)",
+ "model": "CSM2A-1.5B: run 5, run 6X, run 7 stages 1-5 (1800-token cap)",
  "run": "Run 6 Extended (1333)",
  "summary": {
   "run": "Run 6 Extended (1333)",
