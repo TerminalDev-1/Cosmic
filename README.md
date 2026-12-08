@@ -1,5 +1,13 @@
 # Cosmic
 
+> [!WARNING]
+> **Official Notice — Cosmic Shutdown (Effective Immediately):**
+> All development of **Cosmic** has ceased effective immediately, and this repository will be archived this month. **I am sorry.**
+>
+> To everyone who followed Cosmic, tested it, or supported the work: thank you, and I'm sorry to close this chapter. **All existing Cosmic model repos on Hugging Face will stay up as they are** so the checkpoints, code, and history remain preserved.
+>
+> Going forward, all long-term work has moved to **[Universe-LM (After-Cosmic)](https://huggingface.co/VoidOSS/After-Cosmic)** — a real Transformer architecture (`2×` Compressed Attention, `16`-token local window + `2-to-1` Blended KV, Looped Core with Anti-Contamination 2-Chunk KV, Self-Speculative Draft Head, and `BTT-Adam v2`) running **100% GPU-resident** on an 8 GB RTX 4060 Ti.
+
 **Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture (`v0.1` → `v0.6`)**
 
 > **A `53.43M`-parameter Transformer uses `4.95 GB` of VRAM. Cosmic trains `1,023,512,576` (`1.024B`) parameters from scratch in `4.86 GB` of VRAM — and `Cosmic v0.6` trains a `980.63M` (~`1B`) Active-Brain Sparse MoE (`8E/Top-2`) `1.68×` faster in `4.78 GB` VRAM, compressing down to `350.70 MB` (`5.33×` smaller) with Cosmic Compression!**
