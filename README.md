@@ -1,12 +1,29 @@
 # Cosmic
 
 > [!WARNING]
-> **Official Notice — Cosmic Shutdown (Effective Immediately):**
+> **Official Notice — Cosmic Shutdown (Effective Immediately) & Honest Post-Mortem**
+>
 > All development of **Cosmic** has ceased effective immediately, and this repository will be archived this month. **I am sorry.**
 >
 > To everyone who followed Cosmic, tested it, or supported the work: thank you, and I'm sorry to close this chapter. **All existing Cosmic model repos on Hugging Face will stay up as they are** so the checkpoints, code, and history remain preserved.
 >
-> Going forward, all long-term work has moved to **[Universe-LM (After-Cosmic)](https://huggingface.co/VoidOSS/After-Cosmic)** — a real Transformer architecture (`2×` Compressed Attention, `16`-token local window + `2-to-1` Blended KV, Looped Core with Anti-Contamination 2-Chunk KV, Self-Speculative Draft Head, and `BTT-Adam v2`) running **100% GPU-resident** on an 8 GB RTX 4060 Ti.
+> ### Why Cosmic Failed (And Why I'm Moving On)
+>
+> 1. **Zero attention meant the model literally forgot the prompt.**  
+>    Cosmic threw away real token-by-token attention (`Q × K^T`) in favor of a decaying moving-average state ("Scoped Attention"). Without real attention, the prompt got blurred into soup — causing **prompt-binding regressions, failed shuffle diagnostics, and `0/10` prompt benchmarks**, even at 4B scale (`1,493 tok/s`, slow PCIe/host overhead, and CUDA OOMs during diagnostics).
+> 2. **Real burnout fighting both the architecture and Claude.**  
+>    Spending session after session watching a zero-attention model fail to read its own prompts — while repeatedly having to fight Claude just to get honest polling, QA status, and 60-second ETAs — led to real burnout.
+>
+> **Real excerpts from the final Claude sessions (`claude-session-latest`):**
+> > *"Every one of its failures, the prompt-binding regression, the shuffle diagnostic, the 0/10 benchmarks, was the reason the next model would be built differently."*  
+> > *"4B in 3.94 gigs. A model that would train on the space v0.7 freed up, bigger, faster, maybe finally reading its prompts properly."*  
+> > *"fast prompts done: 0/10 ... CUDA Error cosmic_gpu.cu:1951: out of memory ... Each one generates up to 700 tokens with no state cache, so they take a minute or two apiece."*  
+> > *"Hello, did you forget to update me?"*  
+> > *"Also, Claude, I need actual updates. I need actual polling and updates, not just oh yeah, I clicked status check and then done. Specifically for the QA, how's QA going? And training."*  
+> > *"Please do the 60-second ETA. Why aren't you doing it? And also, please remember to always start a 60-second ETA and update me every single time, because I do not want to prompt you."*
+>
+> ### What's Next: [Universe-LM](https://huggingface.co/VoidOSS/After-Cosmic)
+> Instead of fighting the physics of zero-attention forever, all long-term work has moved to **[Universe-LM](https://huggingface.co/VoidOSS/After-Cosmic)** — a real Transformer that **keeps real token-by-token attention** while cutting VRAM and compute on every axis (`2×` Compressed Attention, `16`-token local window + `2-to-1` Blended KV, Looped Core with Anti-Contamination 2-Chunk KV, Self-Speculative Draft Head, and `BTT-Adam v2`), **100% GPU-resident** on an 8 GB RTX 4060 Ti.
 
 **Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture (`v0.1` → `v0.6`)**
 
