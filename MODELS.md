@@ -1,7 +1,7 @@
 # `MODELS.md` — Cosmic Model & Checkpoint Registry
 
 > **Maintainer & Copyright:** © 2026 Talmeez Ahmad (Apache-2.0)  
-> **Active Architecture:** **`Cosmic Transformer`** — Pure Rust + Native CUDA (Zero PyTorch, **Real Full `T × T` Multi-Head Latent Attention**, Looped Core, Chunked Draft LM-Head, Sparse MoE, Hidden-PCIe `<5%` Async CPU Optimizer; `knowledge.rs` permanently deleted).  
+> **Active Architecture:** **`Cosmic Transformer`** — Pure Rust + Native CUDA (Zero PyTorch, **Real Full `T × T` Multi-Head Latent Attention**, Looped Core `K=3`, 128-tok Chunked Draft LM-Head, Sparse MoE, **100% Pure-VRAM Zero-Pinned-RAM Zero-`G_acc` Engine**; `knowledge.rs` permanently deleted).  
 > **Rule:** Newest active row at the top of **Active Models** is the default resume target unless Talmeez explicitly specifies another checkpoint. All pre-Transformer zero-attention models (`v0.1` → `v0.7`) are tagged **`[Legacy]`**.
 
 ---
@@ -10,7 +10,7 @@
 
 | Model | Architecture | Unique / Active / Effective Params | Latest Checkpoint (`gpupc`) | Step | Corpus & Val BPC | Peak VRAM | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :--- |
-| **`Cosmic Transformer` (Next)** | Pure Rust + CUDA, Full `T × T` MLA + Looped Core (`K=3` Adaptive) + 128-tok Chunked Draft LM-Head + Sparse MoE + Hidden-PCIe Async CPU Opt | Target: `2.5B–4.0B` / `~450M` / `~7.5B–12.0B` | *(Phase 0–2 in progress — see `plan.md`)* | `0` | `16K` BPE Packed Binary Shards | Target `<6.0 GB` | **Active Build (`plan.md`) — We Are Fully Back in Business!** |
+| **`Cosmic Transformer 1.7B` (`50m`)** | Pure Rust + CUDA, Full `T × T` BF16-TC MLA + Looped Core (`K=3`, `L=14`) + 128-tok Chunked Draft LM-Head + Sparse MoE (`18E/Top-2`) + 100% Pure-VRAM Zero-`G_acc` Engine | `1.69B` / `250.08M` / `5.03B` | `cosmic_tf_1_7b_50m.ctrans` (`1.93 GB`, `CTR2`) | `312` (`5.11M` toks) | `cosmic_tf_sota_v1` (**`0.8345`** BPC, `val_loss=1.1048`) | `3.26 GB` (`0.0 MB` Pinned RAM) | **Active Default Resume Target** (`Stage 1A 25m` `1.9485` → `Stage 1B 50m` `0.8345`, `past_diff=0.00e0`, `doc_leak=0.00e0`) |
 
 ---
 

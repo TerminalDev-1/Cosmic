@@ -41,12 +41,12 @@
 
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
        | :--- | :--- | :---: | :---: | :--- | :--- |
-       | **`Cosmic Transformer` (Active, `plan.md`)** | *(100% Pure-VRAM `4B` UNLOCKED `2026-12-14`, `0.0 MB` Pinned RAM! `4b-moe` `3.71B/445M/11.11B` in `5.65 GB`, `2.5b-moe` `2.30B/315M/6.86B` in `4.07 GB`, `1b-moe` `1.11B/183M/3.30B` in `3.00 GB` @ `2,452 tok/s`, `50m-moe` @ `14.8K tok/s`, `past_diff=0.00e0`, `doc_leak=0.00e0`!)* | `0` | — | — | **Active Build — 100% Pure-VRAM Real `T × T` MLA + Looped Core + Chunked Draft LM-Head + Zero-`G_acc` Pure Rust/CUDA Trainer** |
+       | **`Cosmic Transformer 1.7B` (Active, `plan.md`)** | `cosmic_tf_1_7b_50m.ctrans` (`CTR2`, `1.93 GB`, `1.69B` unique / `250.08M` active / `5.03B` effective @ `K=3` loops, `3.26 GB` active VRAM, `0.0 MB` Pinned RAM) | `312` (`5.11M` toks) | **`0.8345`** (`cosmic_tf_sota_v1`, `val_loss=1.1048`) | — | **Active Build — 50m From-Scratch (`Stage 1A 25m` `1.9485` → `Stage 1B 50m` `0.8345`, `past_diff=0.00e0`, `doc_leak=0.00e0`); Three.js + `<think>` + Tool-Call structure formed, needs Stage 2+ tokens (`~24%` of 1 epoch so far)** |
        | `Cosmic v0.6 (1B MoE) [Legacy]` | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Archived `[Legacy]` (Frozen / Alpha-Only)** |
        | `Cosmic v0.7 (4.13B MoE) [Legacy]` | `cosmic_v07_4b_omni_225m.ccosmic` (`CSK7`) | `1646` | `0.1422` (`v6` flair val) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`0.1534`) | **Archived `[Legacy]` (Zero-Attention Dead End, `2026-12-04`)** |
 
-     - Tokenizer: `cosmic_bpe_6144.cbpe` (`v0.7` `cosmic_omni_v4` BPE-6144, `2.01 chars/tok`; old `v0.6` tokenizer backed up as `cosmic_v06_bpe_6144.cbpe`).
-     - Curated Synthetic-First Corpus: `..\data\cosmic_omni_v4_train.txt` (`55.71 MB`, `95,205` examples, `29.11M` toks) / `..\data\cosmic_omni_v4_val.txt` (`2.24 MB`, `3,866` examples, `1.20M` toks) — ZERO `FineWeb-Edu`, ZERO `DeepSeek`, every turn ending with `<|eot|>`.
+     - Tokenizer: `cosmic_bpe_6144.cbpe` (`BPE-6144`, `1.91 chars/tok` on `cosmic_tf_sota_v1`, dedicated token ID `0` for `<|eot|>` document packing).
+     - Active 3-Pillar SOTA Corpus: `..\data\cosmic_tf_sota_v1_bpe6144_train.bin` (`20.91M` toks, `45,000` examples, `40.01 MB`: Three.js + `<think>` Reasoning + JSON Tool Calling + Identity/Chat) / `..\data\cosmic_tf_sota_v1_bpe6144_val.bin` (`0.63M` toks, `1,460` examples, `1.20 MB`) — ZERO `FineWeb-Edu`, ZERO `DeepSeek`, ZERO external distillation.
      - Always launch persistent remote runs via detached Windows Scheduled Tasks (`Register-ScheduledTask` with `-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`) so SSH disconnects never terminate training.
 
 4. **Scientific Integrity & QA (Non-Negotiable):**
