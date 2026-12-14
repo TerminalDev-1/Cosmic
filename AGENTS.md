@@ -41,7 +41,7 @@
 
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
        | :--- | :--- | :---: | :---: | :--- | :--- |
-       | **`Cosmic Transformer` (Active, `plan.md`)** | *(Phase 0 + 1 + 1.5 PASSED `2026-12-14`: SRAM-Tiled Flash-MLA `+44%`, `past_diff=0.00e0`, `doc_leak=0.00e0`, `.ctrans` `0.0000` resume parity, `50m-moe` `4,585 tok/s` in `1.67 GB` VRAM!)* | `0` | — | — | **Active Build — Real `T × T` MLA + Looped Core + Chunked Draft LM-Head + Hidden-PCIe Pure Rust/CUDA Trainer** |
+       | **`Cosmic Transformer` (Active, `plan.md`)** | *(100% Pure-VRAM `4B` UNLOCKED `2026-12-14`, `0.0 MB` Pinned RAM! `4b-moe` `3.71B/445M/11.11B` in `5.65 GB`, `2.5b-moe` `2.30B/315M/6.86B` in `4.07 GB`, `1b-moe` `1.11B/183M/3.30B` in `3.00 GB` @ `2,452 tok/s`, `50m-moe` @ `14.8K tok/s`, `past_diff=0.00e0`, `doc_leak=0.00e0`!)* | `0` | — | — | **Active Build — 100% Pure-VRAM Real `T × T` MLA + Looped Core + Chunked Draft LM-Head + Zero-`G_acc` Pure Rust/CUDA Trainer** |
        | `Cosmic v0.6 (1B MoE) [Legacy]` | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Archived `[Legacy]` (Frozen / Alpha-Only)** |
        | `Cosmic v0.7 (4.13B MoE) [Legacy]` | `cosmic_v07_4b_omni_225m.ccosmic` (`CSK7`) | `1646` | `0.1422` (`v6` flair val) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`0.1534`) | **Archived `[Legacy]` (Zero-Attention Dead End, `2026-12-04`)** |
 

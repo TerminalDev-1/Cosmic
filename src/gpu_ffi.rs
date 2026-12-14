@@ -15,6 +15,7 @@ extern "C" {
         f: i32,
         e: i32,
         top_k: i32,
+        use_int8_experts: i32,
         use_opt_ram: i32,
         out_vram_mb: *mut f64,
         out_ram_mb: *mut f64,

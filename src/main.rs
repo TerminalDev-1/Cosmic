@@ -67,8 +67,20 @@ fn get_preset(name: &str) -> Preset {
             name: "300m-moe", l: 12, k_loops: 3, d: 1024, h: 16, d_rope: 16, d_lat: 256, f: 1280,
             e: 8, top_k: 2, batch: 2, seq: 1024, lr: 3.0e-4,
         },
+        "1b-moe" => Preset {
+            name: "1b-moe", l: 12, k_loops: 3, d: 1024, h: 16, d_rope: 16, d_lat: 256, f: 1792,
+            e: 16, top_k: 2, batch: 2, seq: 1024, lr: 2.5e-4,
+        },
+        "2.5b-moe" => Preset {
+            name: "2.5b-moe", l: 16, k_loops: 3, d: 1280, h: 20, d_rope: 16, d_lat: 320, f: 1792,
+            e: 20, top_k: 2, batch: 1, seq: 1024, lr: 2.0e-4,
+        },
+        "4b-moe" => Preset {
+            name: "4b-moe", l: 18, k_loops: 3, d: 1536, h: 24, d_rope: 16, d_lat: 384, f: 1792,
+            e: 24, top_k: 2, batch: 1, seq: 1024, lr: 1.5e-4,
+        },
         _ => {
-            eprintln!("Unknown preset '{}'. Valid: 10m, 50m, 50m-moe, 300m-moe", name);
+            eprintln!("Unknown preset '{}'. Valid: 10m, 50m, 50m-moe, 300m-moe, 1b-moe, 2.5b-moe, 4b-moe", name);
             std::process::exit(1);
         }
     }
@@ -120,14 +132,19 @@ fn run_gpu_trainer(args: &[String]) {
     let mut secs: f64 = 60.0;
     let mut accum: i32 = 8;
     let mut use_opt_ram: i32 = 0;
+    let mut use_int8_experts: i32 = -1; // -1 = auto (enabled for 1b-moe / 2.5b-moe)
     let mut use_bpe = false;
     let mut vocab_req: usize = 6144;
+    let mut cpt_override: f64 = 2.01;
     let mut loops_override: Option<i32> = None;
     let mut batch_override: Option<i32> = None;
     let mut seq_override: Option<i32> = None;
     let mut lr_override: Option<f32> = None;
     let mut train_path = String::new();
     let mut val_path = String::new();
+    let mut train_bin = String::new();
+    let mut val_bin = String::new();
+    let mut save_bin = String::new();
     let mut bpe_path = String::new();
     let mut save_path = String::new();
     let mut resume_path = String::new();
@@ -139,6 +156,8 @@ fn run_gpu_trainer(args: &[String]) {
             "--gpu" => {}
             "--opt-gpu" => { use_opt_ram = 0; }
             "--opt-ram" => { use_opt_ram = 1; }
+            "--int8-experts" => { use_int8_experts = 1; }
+            "--bf16-experts" => { use_int8_experts = 0; }
             "--bpe" => { use_bpe = true; }
             "--preset" if i + 1 < args.len() => { i += 1; preset_name = args[i].clone(); }
             "--secs" if i + 1 < args.len() => { i += 1; secs = args[i].parse().unwrap_or(60.0); }
@@ -148,9 +167,13 @@ fn run_gpu_trainer(args: &[String]) {
             "--seq" if i + 1 < args.len() => { i += 1; seq_override = args[i].parse().ok(); }
             "--lr" if i + 1 < args.len() => { i += 1; lr_override = args[i].parse().ok(); }
             "--vocab" if i + 1 < args.len() => { i += 1; vocab_req = args[i].parse().unwrap_or(6144); }
+            "--cpt" if i + 1 < args.len() => { i += 1; cpt_override = args[i].parse().unwrap_or(2.01); }
             "--bpe-file" if i + 1 < args.len() => { i += 1; bpe_path = args[i].clone(); use_bpe = true; }
             "--train" if i + 1 < args.len() => { i += 1; train_path = args[i].clone(); }
             "--val" if i + 1 < args.len() => { i += 1; val_path = args[i].clone(); }
+            "--train-bin" if i + 1 < args.len() => { i += 1; train_bin = args[i].clone(); }
+            "--val-bin" if i + 1 < args.len() => { i += 1; val_bin = args[i].clone(); }
+            "--save-bin" if i + 1 < args.len() => { i += 1; save_bin = args[i].clone(); }
             "--save" if i + 1 < args.len() => { i += 1; save_path = args[i].clone(); }
             "--resume" if i + 1 < args.len() => { i += 1; resume_path = args[i].clone(); }
             "--sample" if i + 1 < args.len() => { i += 1; sample_prompt = args[i].clone(); }
@@ -160,41 +183,72 @@ fn run_gpu_trainer(args: &[String]) {
     }
 
     let p = get_preset(&preset_name);
+    if use_int8_experts < 0 {
+        use_int8_experts = if p.name == "1b-moe" || p.name == "2.5b-moe" || p.name == "4b-moe" { 1 } else { 0 };
+    }
     let k_loops = loops_override.unwrap_or(p.k_loops);
     let batch = batch_override.unwrap_or(p.batch);
     let seq = seq_override.unwrap_or(p.seq);
     let peak_lr = lr_override.unwrap_or(p.lr);
 
-    // Load training & validation data
-    let train_bytes = if !train_path.is_empty() {
-        fs::read(&train_path).expect("Failed to read --train file")
-    } else {
-        eprintln!("Usage: cosmic --gpu --preset <10m|50m|50m-moe|300m-moe> --train <path> [--val <path>] [--opt-gpu|--opt-ram] [--accum 8] [--secs 60]");
-        std::process::exit(1);
+    let read_u16_bin = |path: &str| -> Vec<u16> {
+        let raw = fs::read(path).expect("Failed to read .bin shard");
+        let mut out = Vec::with_capacity(raw.len() / 2);
+        for ch in raw.chunks_exact(2) {
+            out.push(u16::from_le_bytes([ch[0], ch[1]]));
+        }
+        out
     };
-    let val_bytes = if !val_path.is_empty() {
-        fs::read(&val_path).expect("Failed to read --val file")
-    } else {
-        let split = (train_bytes.len() * 95) / 100;
-        train_bytes[split..].to_vec()
+    let write_u16_bin = |path: &str, toks: &[u16]| {
+        let mut raw = Vec::with_capacity(toks.len() * 2);
+        for &tk in toks { raw.extend_from_slice(&tk.to_le_bytes()); }
+        fs::write(path, &raw).expect("Failed to write .bin shard");
     };
 
-    let (train_toks, val_toks, vocab_size, chars_per_tok, bpe_opt): (Vec<u16>, Vec<u16>, usize, f64, Option<bpe::BpeTokenizer>) = if use_bpe {
-        let tok = if !bpe_path.is_empty() && std::path::Path::new(&bpe_path).exists() {
-            bpe::BpeTokenizer::load(&bpe_path).expect("Failed to load BPE file")
-        } else {
-            let sample_len = train_bytes.len().min(2_000_000);
-            bpe::BpeTokenizer::train(&train_bytes[..sample_len], vocab_req)
-        };
-        let tr = tok.encode(&train_bytes);
-        let va = tok.encode(&val_bytes);
-        let cpt = (train_bytes.len() as f64) / (tr.len().max(1) as f64);
-        let vs = tok.vocab_size;
-        (tr, va, vs, cpt, Some(tok))
+    let (train_toks, val_toks, vocab_size, chars_per_tok, bpe_opt): (Vec<u16>, Vec<u16>, usize, f64, Option<bpe::BpeTokenizer>) = if !train_bin.is_empty() {
+        let tr = read_u16_bin(&train_bin);
+        let va = if !val_bin.is_empty() { read_u16_bin(&val_bin) } else { tr[(tr.len() * 95 / 100)..].to_vec() };
+        let bpe_loaded = if !bpe_path.is_empty() && std::path::Path::new(&bpe_path).exists() {
+            Some(bpe::BpeTokenizer::load(&bpe_path).expect("Failed to load BPE file"))
+        } else { None };
+        let vs = bpe_loaded.as_ref().map(|t| t.vocab_size).unwrap_or(vocab_req);
+        (tr, va, vs, cpt_override, bpe_loaded)
     } else {
-        let tr: Vec<u16> = train_bytes.iter().map(|&c| c as u16).collect();
-        let va: Vec<u16> = val_bytes.iter().map(|&c| c as u16).collect();
-        (tr, va, 256, 1.0, None)
+        let train_bytes = if !train_path.is_empty() {
+            fs::read(&train_path).expect("Failed to read --train file")
+        } else {
+            eprintln!("Usage: cosmic --gpu --preset <10m|50m|50m-moe|300m-moe|1b-moe|2.5b-moe> --train <path>|--train-bin <shard.bin>");
+            std::process::exit(1);
+        };
+        let val_bytes = if !val_path.is_empty() {
+            fs::read(&val_path).expect("Failed to read --val file")
+        } else {
+            let split = (train_bytes.len() * 95) / 100;
+            train_bytes[split..].to_vec()
+        };
+        if use_bpe {
+            let tok = if !bpe_path.is_empty() && std::path::Path::new(&bpe_path).exists() {
+                bpe::BpeTokenizer::load(&bpe_path).expect("Failed to load BPE file")
+            } else {
+                let sample_len = train_bytes.len().min(2_000_000);
+                bpe::BpeTokenizer::train(&train_bytes[..sample_len], vocab_req)
+            };
+            let tr = tok.encode(&train_bytes);
+            let va = tok.encode(&val_bytes);
+            if !save_bin.is_empty() {
+                write_u16_bin(&format!("{}_train.bin", save_bin), &tr);
+                write_u16_bin(&format!("{}_val.bin", save_bin), &va);
+                println!("[SHARD] Saved pre-tokenized binary shards -> {}_train.bin ({:.2}M toks), {}_val.bin ({:.2}M toks)",
+                         save_bin, tr.len() as f64 / 1e6, save_bin, va.len() as f64 / 1e6);
+            }
+            let cpt = (train_bytes.len() as f64) / (tr.len().max(1) as f64);
+            let vs = tok.vocab_size;
+            (tr, va, vs, cpt, Some(tok))
+        } else {
+            let tr: Vec<u16> = train_bytes.iter().map(|&c| c as u16).collect();
+            let va: Vec<u16> = val_bytes.iter().map(|&c| c as u16).collect();
+            (tr, va, 256, 1.0, None)
+        }
     };
 
     let mut vram_mb = 0.0f64;
@@ -205,7 +259,7 @@ fn run_gpu_trainer(args: &[String]) {
     let unique_params = unsafe {
         gpu_ffi::cosmic_tf_init(
             vocab_size as i32, batch, seq, p.l, k_loops, p.d, p.h, p.d_rope, p.d_lat, p.f,
-            p.e, p.top_k, use_opt_ram,
+            p.e, p.top_k, use_int8_experts, use_opt_ram,
             &mut vram_mb, &mut ram_mb, &mut active_params, &mut eff_params,
         )
     };
@@ -216,8 +270,8 @@ fn run_gpu_trainer(args: &[String]) {
              p.name, p.l, k_loops, p.d, p.h, p.d_lat, p.d_rope, p.f, p.e, p.top_k);
     println!("Params: {:.2}M unique / {:.2}M active / {:.2}M effective",
              unique_params as f64 / 1e6, active_params as f64 / 1e6, eff_params as f64 / 1e6);
-    println!("Opt Mode: {} | VRAM: {:.1} MB | Pinned RAM: {:.1} MB",
-             if use_opt_ram != 0 { "--opt-ram (Hidden-PCIe FP32 CPU AdamW)" } else { "--opt-gpu (100% Pure VRAM)" },
+    println!("Weights: {} | Opt: 100% Pure VRAM (Zero Pinned RAM, Zero G_acc) | VRAM: {:.1} MB | Pinned RAM: {:.1} MB",
+             if use_int8_experts != 0 { "BF16 Spine + Block-64 INT8-SR Experts" } else { "Full BF16" },
              vram_mb, ram_mb);
     println!("Data: V={} ({:.2} chars/tok) | Batch={}x{}xAccum={} ({} eff toks/step)",
              vocab_size, chars_per_tok, batch, seq, accum, batch * seq * accum);
