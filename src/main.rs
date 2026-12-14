@@ -15,6 +15,7 @@ mod gpu_ffi;
 
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::time::Instant;
 
 struct Rng(u64);
@@ -71,6 +72,10 @@ fn get_preset(name: &str) -> Preset {
             name: "1b-moe", l: 12, k_loops: 3, d: 1024, h: 16, d_rope: 16, d_lat: 256, f: 1792,
             e: 16, top_k: 2, batch: 2, seq: 1024, lr: 2.5e-4,
         },
+        "1.7b-moe" => Preset {
+            name: "1.7b-moe", l: 14, k_loops: 3, d: 1152, h: 18, d_rope: 16, d_lat: 288, f: 1856,
+            e: 18, top_k: 2, batch: 2, seq: 1024, lr: 2.2e-4,
+        },
         "2.5b-moe" => Preset {
             name: "2.5b-moe", l: 16, k_loops: 3, d: 1280, h: 20, d_rope: 16, d_lat: 320, f: 1792,
             e: 20, top_k: 2, batch: 1, seq: 1024, lr: 2.0e-4,
@@ -80,7 +85,7 @@ fn get_preset(name: &str) -> Preset {
             e: 24, top_k: 2, batch: 1, seq: 1024, lr: 1.5e-4,
         },
         _ => {
-            eprintln!("Unknown preset '{}'. Valid: 10m, 50m, 50m-moe, 300m-moe, 1b-moe, 2.5b-moe, 4b-moe", name);
+            eprintln!("Unknown preset '{}'. Valid: 10m, 50m, 50m-moe, 300m-moe, 1b-moe, 1.7b-moe, 2.5b-moe, 4b-moe", name);
             std::process::exit(1);
         }
     }
@@ -134,6 +139,7 @@ fn run_gpu_trainer(args: &[String]) {
     let mut use_opt_ram: i32 = 0;
     let mut use_int8_experts: i32 = -1; // -1 = auto (enabled for 1b-moe / 2.5b-moe)
     let mut use_bpe = false;
+    let mut eot_pack = false;
     let mut vocab_req: usize = 6144;
     let mut cpt_override: f64 = 2.01;
     let mut loops_override: Option<i32> = None;
@@ -159,6 +165,7 @@ fn run_gpu_trainer(args: &[String]) {
             "--int8-experts" => { use_int8_experts = 1; }
             "--bf16-experts" => { use_int8_experts = 0; }
             "--bpe" => { use_bpe = true; }
+            "--eot-pack" => { eot_pack = true; }
             "--preset" if i + 1 < args.len() => { i += 1; preset_name = args[i].clone(); }
             "--secs" if i + 1 < args.len() => { i += 1; secs = args[i].parse().unwrap_or(60.0); }
             "--accum" if i + 1 < args.len() => { i += 1; accum = args[i].parse().unwrap_or(8); }
@@ -184,7 +191,7 @@ fn run_gpu_trainer(args: &[String]) {
 
     let p = get_preset(&preset_name);
     if use_int8_experts < 0 {
-        use_int8_experts = if p.name == "1b-moe" || p.name == "2.5b-moe" || p.name == "4b-moe" { 1 } else { 0 };
+        use_int8_experts = if p.name == "1b-moe" || p.name == "1.7b-moe" || p.name == "2.5b-moe" || p.name == "4b-moe" { 1 } else { 0 };
     }
     let k_loops = loops_override.unwrap_or(p.k_loops);
     let batch = batch_override.unwrap_or(p.batch);
@@ -233,8 +240,22 @@ fn run_gpu_trainer(args: &[String]) {
                 let sample_len = train_bytes.len().min(2_000_000);
                 bpe::BpeTokenizer::train(&train_bytes[..sample_len], vocab_req)
             };
-            let tr = tok.encode(&train_bytes);
-            let va = tok.encode(&val_bytes);
+            let encode_doc_packed = |tok: &bpe::BpeTokenizer, raw: &[u8]| -> Vec<u16> {
+                if !eot_pack {
+                    return tok.encode(raw);
+                }
+                let text = String::from_utf8_lossy(raw);
+                let mut out = Vec::with_capacity(raw.len() / 2);
+                for doc in text.split("<|eot|>") {
+                    let trimmed = doc.trim();
+                    if trimmed.is_empty() { continue; }
+                    out.extend(tok.encode(trimmed.as_bytes()));
+                    out.push(0u16); // dedicated single-token <|eot|> document boundary!
+                }
+                out
+            };
+            let tr = encode_doc_packed(&tok, &train_bytes);
+            let va = encode_doc_packed(&tok, &val_bytes);
             if !save_bin.is_empty() {
                 write_u16_bin(&format!("{}_train.bin", save_bin), &tr);
                 write_u16_bin(&format!("{}_val.bin", save_bin), &va);
@@ -295,13 +316,14 @@ fn run_gpu_trainer(args: &[String]) {
     let mut h_doc = vec![0u16; n];
     let mut h_pos = vec![0u16; n];
 
+    let sep_tok: Option<u16> = if eot_pack { Some(0u16) } else { None };
     // Fixed seeded validation helper (16 fixed batches -> honest, deterministic BPC!)
     let eval_val = |h_idx: &mut [u16], h_tgt: &mut [u16], h_doc: &mut [u16], h_pos: &mut [u16]| -> (f64, f64) {
         let mut vrng = Rng::new(424242);
         let mut sum = 0.0f64;
         let eval_batches = 16usize;
         for _ in 0..eval_batches {
-            sample_packed_batch(&val_toks, batch as usize, seq as usize, None, &mut vrng, h_idx, h_tgt, h_doc, h_pos);
+            sample_packed_batch(&val_toks, batch as usize, seq as usize, sep_tok, &mut vrng, h_idx, h_tgt, h_doc, h_pos);
             let l = unsafe { gpu_ffi::cosmic_tf_eval_batch(h_idx.as_ptr(), h_tgt.as_ptr(), h_doc.as_ptr(), h_pos.as_ptr()) };
             sum += l as f64;
         }
@@ -341,7 +363,7 @@ fn run_gpu_trainer(args: &[String]) {
 
         let mut step_loss = 0.0f64;
         for m in 0..accum {
-            sample_packed_batch(&train_toks, batch as usize, seq as usize, None, &mut rng, &mut h_idx, &mut h_tgt, &mut h_doc, &mut h_pos);
+            sample_packed_batch(&train_toks, batch as usize, seq as usize, sep_tok, &mut rng, &mut h_idx, &mut h_tgt, &mut h_doc, &mut h_pos);
             let l = unsafe {
                 gpu_ffi::cosmic_tf_train_micro(
                     h_idx.as_ptr(), h_tgt.as_ptr(), h_doc.as_ptr(), h_pos.as_ptr(),
@@ -360,6 +382,7 @@ fn run_gpu_trainer(args: &[String]) {
             let (vl, vb) = eval_val(&mut h_idx, &mut h_tgt, &mut h_doc, &mut h_pos);
             println!("[{:5.1}s] step={:4} | train_loss={:.4} | val_loss={:.4} | val_BPC={:.4} | {:7.0} tok/s ({:7.0} chars/s) | lr={:.2e}",
                      el, step, step_loss, vl, vb, tps, tps * chars_per_tok, lr);
+            let _ = std::io::stdout().flush();
             last_log = Instant::now();
         }
     }
@@ -390,9 +413,12 @@ fn run_gpu_trainer(args: &[String]) {
         } else {
             sample_prompt.as_bytes().iter().map(|&c| c as u16).collect()
         };
-        let mut out_ids = vec![0u16; 96];
+        let mut out_ids = vec![0u16; 256];
         unsafe {
-            gpu_ffi::cosmic_tf_sample(p_ids.as_ptr(), p_ids.len() as i32, out_ids.as_mut_ptr(), 96, 0.7, 42);
+            gpu_ffi::cosmic_tf_sample(p_ids.as_ptr(), p_ids.len() as i32, out_ids.as_mut_ptr(), 256, 0.35, 42);
+        }
+        if let Some(pos) = out_ids.iter().position(|&id| id == 0) {
+            out_ids.truncate(pos);
         }
         let gen = if let Some(ref tok) = bpe_opt {
             tok.decode(&out_ids)
