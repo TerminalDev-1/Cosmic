@@ -1,10 +1,10 @@
 [package]
 name = "cosmic"
-version = "0.7.0-alpha.1"
+version = "1.0.0-alpha.1"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/TerminalDev-1/Cosmic"
-description = "Cosmic v0.6 — Pure-Rust, zero-PyTorch, zero-attention streaming architecture with Active-Brain Sparse MoE, Cosmic Optimizer v4, and Cosmic Compression."
+description = "Cosmic Transformer — Pure-Rust + Native CUDA (zero PyTorch) Multi-Head Latent Attention, Looped Core, Chunked Integrated Draft LM-Head, Sparse MoE, and Hidden-PCIe training engine."
 
 [features]
 default = []

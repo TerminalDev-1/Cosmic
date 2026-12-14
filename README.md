@@ -1,45 +1,35 @@
-# Cosmic
+# Cosmic Transformer
 
-> [!WARNING]
-> **Official Notice — Cosmic Shutdown (Effective Immediately) & Honest Post-Mortem**
+> [!IMPORTANT]
+> **WE ARE FULLY BACK IN BUSINESS — Introducing `Cosmic Transformer`!**
 >
-> All development of **Cosmic** has ceased effective immediately, and this repository will be archived this month. **I am sorry.**
+> Cosmic isn't dead — the **zero-attention experiment (`v0.1` → `v0.7 [Legacy]`)** is dead and buried. We learned the hard way that ripping out real `Q × K^T` attention makes a model forget the prompt, and we proved in `BTT / Universe-LM` that real compressed attention + looped depth works brilliantly on an 8 GB GPU — *until* PyTorch overhead and 100% VRAM residency cap your speed and capacity.
 >
-> To everyone who followed Cosmic, tested it, or supported the work: thank you, and I'm sorry to close this chapter. **All existing Cosmic model repos on Hugging Face will stay up as they are** so the checkpoints, code, and history remain preserved.
+> **Now we're combining the best of both worlds into `Cosmic Transformer`** — built **100% in Pure Rust + Native CUDA (zero PyTorch!)** on a single **8 GB RTX 4060 Ti**:
+> - **Real Full `T × T` Multi-Head Latent Attention (MLA)** — every token attends directly to every previous token with a `7.2×` smaller compressed KV cache.
+> - **Looped Transformer Core (`K = 3` + Adaptive Early Exit)** — `3×` effective reasoning depth *and* `3×` easier PCIe hiding.
+> - **Native Integrated Drafting inside the 128-Token Chunked LM-Head** — free lossless self-speculative decode speedup with zero separate draft head and flat VRAM.
+> - **Zero `knowledge.rs`, Zero `ScopedAttention`, Zero `2D Grid`, Zero `WIPE`** — all legacy zero-attention crutches permanently deleted.
+> - **Hidden-PCIe (`<5%` overhead) + High-Throughput Data Pipeline** — `BF16` GPU-resident spine, `INT8` GPU-resident Sparse MoE experts, `FP32` master weights + optimizer updated asynchronously on the 16-core CPU once per macro-step, document-packed sequences, `16K` BPE, and `mmap` binary shards.
 >
-> ### Why Cosmic Failed (And Why I'm Moving On)
->
-> 1. **Zero attention meant the model literally forgot the prompt.**  
->    Cosmic threw away real token-by-token attention (`Q × K^T`) in favor of a decaying moving-average state ("Scoped Attention"). Without real attention, the prompt got blurred into soup — causing **prompt-binding regressions, failed shuffle diagnostics, and `0/10` prompt benchmarks**, even at 4B scale (`1,493 tok/s`, slow PCIe/host overhead, and CUDA OOMs during diagnostics).
-> 2. **Real burnout fighting both the architecture and Claude.**  
->    Spending session after session watching a zero-attention model fail to read its own prompts — while repeatedly having to fight Claude just to get honest polling, QA status, and 60-second ETAs — led to real burnout.
->
-> **Real excerpts from the final Claude sessions (`claude-session-latest`):**
-> > *"Every one of its failures, the prompt-binding regression, the shuffle diagnostic, the 0/10 benchmarks, was the reason the next model would be built differently."*  
-> > *"4B in 3.94 gigs. A model that would train on the space v0.7 freed up, bigger, faster, maybe finally reading its prompts properly."*  
-> > *"fast prompts done: 0/10 ... CUDA Error cosmic_gpu.cu:1951: out of memory ... Each one generates up to 700 tokens with no state cache, so they take a minute or two apiece."*  
-> > *"Hello, did you forget to update me?"*  
-> > *"Also, Claude, I need actual updates. I need actual polling and updates, not just oh yeah, I clicked status check and then done. Specifically for the QA, how's QA going? And training."*  
-> > *"Please do the 60-second ETA. Why aren't you doing it? And also, please remember to always start a 60-second ETA and update me every single time, because I do not want to prompt you."*
->
-> ### What's Next: [Universe-LM](https://huggingface.co/VoidOSS/After-Cosmic)
-> Instead of fighting the physics of zero-attention forever, all long-term work has moved to **[Universe-LM](https://huggingface.co/VoidOSS/After-Cosmic)** — a real Transformer that **keeps real token-by-token attention** while cutting VRAM and compute on every axis (`2×` Compressed Attention, `16`-token local window + `2-to-1` Blended KV, Looped Core with Anti-Contamination 2-Chunk KV, Self-Speculative Draft Head, and `BTT-Adam v2`), **100% GPU-resident** on an 8 GB RTX 4060 Ti.
+> Full post-mortem and architecture blueprint: **[`plan.md`](plan.md)** · All prior checkpoints (`v0.1` → `v0.7 [Legacy]`) stay preserved on Hugging Face and below for full historical transparency.
 
-**Pure-Rust, Zero-PyTorch, Zero-Attention Streaming Architecture (`v0.1` → `v0.6`)**
+---
 
-> **A `53.43M`-parameter Transformer uses `4.95 GB` of VRAM. Cosmic trains `1,023,512,576` (`1.024B`) parameters from scratch in `4.86 GB` of VRAM — and `Cosmic v0.6` trains a `980.63M` (~`1B`) Active-Brain Sparse MoE (`8E/Top-2`) `1.68×` faster in `4.78 GB` VRAM, compressing down to `350.70 MB` (`5.33×` smaller) with Cosmic Compression!**
->
-> **19.16× more parameters in LESS total VRAM** — on a single 8 GB RTX 4060 Ti, with ZERO PyTorch, ZERO external Rust crates, ZERO CPU offload, and ZERO `Q × K^T` self-attention.
+## Legacy Zero-Attention Archive (`Cosmic v0.1` → `v0.7 [Legacy]`)
+
+*The benchmarks and architecture notes below document the archived zero-attention era (`Cosmic v0.1` → `v0.7 [Legacy]`).*
 
 | Model | Parameters | Stack | Total System VRAM |
 | :--- | :---: | :--- | :---: |
 | `FlashRoPE-TF [50M]` | `53.43M` | PyTorch BF16 + FlashAttn + FP32 AdamW | `4.95 GB` |
-| **`Cosmic v0.5 [1B Dense]`** | **`1.024B` (`19.16×` larger)** | **Pure Rust + Native CUDA + `V-Opt v3` (INT8)** | **`4.86 GB` (LESS VRAM)** |
-| **`Cosmic v0.6 [1B Sparse MoE]`** | **`980.63M` (`320M` active/tok)** | **Pure Rust + Native CUDA + `Cosmic Opt v4` + `8E/Top-2` MoE** | **`4.78 GB` (`1.68×` faster!)** |
+| **`Cosmic v0.5 [1B Dense] [Legacy]`** | **`1.024B` (`19.16×` larger)** | **Pure Rust + Native CUDA + `V-Opt v3` (INT8)** | **`4.86 GB` (LESS VRAM)** |
+| **`Cosmic v0.6 [1B Sparse MoE] [Legacy]`** | **`980.63M` (`320M` active/tok)** | **Pure Rust + Native CUDA + `Cosmic Opt v4` + `8E/Top-2` MoE** | **`4.78 GB` (`1.68×` faster!)** |
 
-- **Pretrained Checkpoints on Hugging Face:**
-  - `v0.6` ~1B Sparse MoE Preview + `350.70 MB` 2-bit Cosmic Compression: [`VoidOSS/Cosmic-v0.6-1B-MoE-Preview`](https://huggingface.co/VoidOSS/Cosmic-v0.6-1B-MoE-Preview)
-  - `v0.5` 50M Dense FineWeb-Edu: [`VoidOSS/Cosmic-v0.5-50M-FineWebEdu`](https://huggingface.co/VoidOSS/Cosmic-v0.5-50M-FineWebEdu)
+- **Legacy Checkpoints on Hugging Face (Preserved):**
+  - `Cosmic v0.7 4B [Legacy]`: [`VoidOSS/Cosmic-v0.7-4B-200-min`](https://huggingface.co/VoidOSS/Cosmic-v0.7-4B-200-min)
+  - `Cosmic-Alpha-v0.6-1B-190-min [Legacy]`: [`VoidOSS/Cosmic-Alpha-v0.6-1B-190-min`](https://huggingface.co/VoidOSS/Cosmic-Alpha-v0.6-1B-190-min)
+  - `Cosmic-v0.5-50M-FineWebEdu [Legacy]`: [`VoidOSS/Cosmic-v0.5-50M-FineWebEdu`](https://huggingface.co/VoidOSS/Cosmic-v0.5-50M-FineWebEdu)
 - **License:** Apache 2.0 — Copyright 2026 Talmeez Ahmad ([`LICENSE`](LICENSE))
 - **Community & Conduct:** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
 
@@ -66,7 +56,7 @@ All models pass strict zero-leakage causality verification (`past_diff == 0.00e+
 | Model | Stack | Total VRAM | Optimizer RAM | Val BPC (15m) |
 | :--- | :--- | :---: | :---: | :---: |
 | `FlashRoPE-TF [50M]` | PyTorch BF16 + FlashAttn + FP32 AdamW | `4.95 GB` | `407.6 MB` | `1.5659` (`1.5782` @ step 4,296) |
-| **`Cosmic v0.5 [50M]`** | **Pure Rust + CUDA (Zero Attention)** | **`2.24 GB` (`2.21×` less)** | **`54.1 MB` (`7.53×` less)** | **`1.5698` (@ step 4,224)** |
+| **`Cosmic v0.5 [50M] [Legacy]`** | **Pure Rust + CUDA (Zero Attention)** | **`2.24 GB` (`2.21×` less)** | **`54.1 MB` (`7.53×` less)** | **`1.5698` (@ step 4,224)** |
 
 *At equal tokens (`step 4,224` vs `4,296`), Cosmic beat `FlashRoPE-TF` (`1.5698` vs `1.5782` BPC) while using `2.21×` less total VRAM and `7.53×` less optimizer RAM.*
 
@@ -75,7 +65,7 @@ All models pass strict zero-leakage causality verification (`past_diff == 0.00e+
 | :--- | :---: | :---: |
 | Pure 1D Recurrent (no `knowledge.rs`) | `1.06M` | `1.37%` (`14 / 1,024`) |
 | `FlashRoPE-TF` (`O(T²)` FlashAttention) | `1.17M` | `1.46%` (`15 / 1,024`) |
-| **`Cosmic` Zero-Attn + `knowledge.rs` Bus** | **`1.06M`** | **`100.00%` (`1,024 / 1,024`)** |
+| **`Cosmic` Zero-Attn + `knowledge.rs` Bus [Legacy]** | **`1.06M`** | **`100.00%` (`1,024 / 1,024`)** |
 
 > **Correction (2026-12-04):** The `100.00%` result above was measured with the PyTorch prototype in `receipt2_needle_recall.py`, which recalls the state *after* the previous occurrence of the current token. The shipped CUDA kernel in `v0.5`–`v0.7` recalled the state *at* the previous occurrence instead, which cannot encode what followed it. Re-running the same probe through the real Rust + CUDA engine (`cosmic --gpu --needle 90`, `1.39M` params, 90 s, 1,024 unseen queries):
 >
@@ -95,7 +85,7 @@ All models pass strict zero-leakage causality verification (`past_diff == 0.00e+
 | :--- | :---: | :---: | :---: |
 | `FlashRoPE-TF` | `10.67M` | `123,000 chars/s` | `0.9353 BPC` |
 | `VoidNet v3` | `10.91M` | `289,000 chars/s` | `0.9117 BPC` |
-| **`Cosmic v0.3`** | **`10.76M`** | **`168,064 chars/s` (`1.37×` vs TF)** | **`0.8775 BPC` (`-0.0578` vs TF)** |
+| **`Cosmic v0.3 [Legacy]`** | **`10.76M`** | **`168,064 chars/s` (`1.37×` vs TF)** | **`0.8775 BPC` (`-0.0578` vs TF)** |
 
 ### 4. Single-8 GB-GPU Scaling Ladder (`--bpe`, RTX 4060 Ti 8 GB)
 | Preset | Unique Params | Total VRAM | Throughput |

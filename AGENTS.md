@@ -1,10 +1,18 @@
-# AGENTS.md — `Cosmic` Architecture & Training Lab
+# AGENTS.md — `Cosmic Transformer` Architecture & Training Lab
 
 ## What This Repo Is
-**`Cosmic`** is a pure-Rust, zero-PyTorch, zero-`Q × K^T`-attention streaming sequence architecture (`v0.1` → `v0.5`) with a native CUDA/cuBLAS FFI backend (`cuda/cosmic_gpu.cu`). It replaces quadratic self-attention with a **1-token streaming engine**, dual-timescale **Scoped Attention**, a learned **2D Spreadsheet / Grid Context**, a direct-indexed surgical **`knowledge.rs`** recall bus, and native internal **`WIPE`** compaction—enabling **1.024B-parameter** training from scratch on a single **8 GB RTX 4060 Ti** (`4.86 GB` total VRAM).
+**`Cosmic Transformer`** (successor to `Cosmic v0.1–v0.7 [Legacy]` and `BTT / Universe-LM`) is a **Pure-Rust + Native CUDA/cuBLAS** (zero PyTorch!) Transformer architecture and high-throughput training engine built specifically to push scaling laws on a single **8 GB RTX 4060 Ti** (`gpupc`).
+
+### Active Architecture Rules (No-Attention Rule ERADICATED!)
+- **Real Full `T × T` Attention IS MANDATORY:** The old "zero `Q × K^T` attention" rule is **permanently eradicated**. `Cosmic Transformer` uses **Multi-Head Latent Attention (MLA)** — full token-to-token attention with a compressed KV latent vector (`c_kv + k_rope`) and FlashAttention-style tiled CUDA execution.
+- **Looped Transformer Core + Chunked Draft LM-Head:** Reuses unique layers `K = 3` times with Adaptive Early-Exit Halting, pulling **Native Integrated Drafting** directly into the **128-token Chunked LM-Head** (no separate draft head, flat VRAM, lossless self-speculative decode).
+- **Zero Legacy Crutches:** **`knowledge.rs`, `ScopedAttention`, `2D Grid Context`, and `WIPE` are permanently deleted** — never re-introduce them.
+- **Pure Rust + Native CUDA Trainer (Zero PyTorch):** Keep the trainer in Rust + CUDA for zero Python launch overhead, zero allocator bloat, 3-stream async PCIe double-buffering (`<5%` amortized overhead), async 16-core CPU `FP32` optimizer in System RAM, document-packed `16K` BPE `mmap` shards, and GPU-only single-sort Sparse MoE dispatch.
+- **Always Report Unique / Active / Effective Params:** For looped MoE models, always report all three counts (e.g., `2.5B unique / 450M active / 7.5B effective` at `3` loops).
+- **Full Blueprint:** See [`plan.md`](plan.md).
 
 - **GitHub:** [`TerminalDev-1/Cosmic`](https://github.com/TerminalDev-1/Cosmic) (Apache-2.0)
-- **Hugging Face:** [`VoidOSS/Cosmic-v0.5-50M-FineWebEdu`](https://huggingface.co/VoidOSS/Cosmic-v0.5-50M-FineWebEdu)
+- **Hugging Face:** [`VoidOSS`](https://huggingface.co/VoidOSS) (all `v0.1`–`v0.7 [Legacy]` checkpoints preserved)
 
 ---
 
@@ -33,8 +41,9 @@
 
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
        | :--- | :--- | :---: | :---: | :--- | :--- |
-       | `v0.6` (`1B` Sparse MoE `8E/Top-2`) | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Frozen / Alpha-Only (Final `v0.6` Checkpoint — no formal GA release planned unless Talmeez revisits it later)** |
-       | `v0.7` (`4.13B` Sparse MoE `24E/Top-2`, `plan.md`) | `cosmic_v07_4b_omni_225m.ccosmic` (`CSK7`, fixed lookup) | `1646` | `0.1422` (`v6` flair val, not comparable to earlier rows) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`0.1534`) | **Dead End (paused `2026-12-04`): not trained further. Undertrained at ~12M tokens; prompt following not learned. `200m` stays the best generation checkpoint. Work moved to throughput (more tokens per hour at the same VRAM) and Cosmic V2 (`cosmic-v2` branch).** |
+       | **`Cosmic Transformer` (Active, `plan.md`)** | *(Phase 0 + 1 + 1.5 PASSED `2026-12-14`: SRAM-Tiled Flash-MLA `+44%`, `past_diff=0.00e0`, `doc_leak=0.00e0`, `.ctrans` `0.0000` resume parity, `50m-moe` `4,585 tok/s` in `1.67 GB` VRAM!)* | `0` | — | — | **Active Build — Real `T × T` MLA + Looped Core + Chunked Draft LM-Head + Hidden-PCIe Pure Rust/CUDA Trainer** |
+       | `Cosmic v0.6 (1B MoE) [Legacy]` | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Archived `[Legacy]` (Frozen / Alpha-Only)** |
+       | `Cosmic v0.7 (4.13B MoE) [Legacy]` | `cosmic_v07_4b_omni_225m.ccosmic` (`CSK7`) | `1646` | `0.1422` (`v6` flair val) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`0.1534`) | **Archived `[Legacy]` (Zero-Attention Dead End, `2026-12-04`)** |
 
      - Tokenizer: `cosmic_bpe_6144.cbpe` (`v0.7` `cosmic_omni_v4` BPE-6144, `2.01 chars/tok`; old `v0.6` tokenizer backed up as `cosmic_v06_bpe_6144.cbpe`).
      - Curated Synthetic-First Corpus: `..\data\cosmic_omni_v4_train.txt` (`55.71 MB`, `95,205` examples, `29.11M` toks) / `..\data\cosmic_omni_v4_val.txt` (`2.24 MB`, `3,866` examples, `1.20M` toks) — ZERO `FineWeb-Edu`, ZERO `DeepSeek`, every turn ending with `<|eot|>`.
