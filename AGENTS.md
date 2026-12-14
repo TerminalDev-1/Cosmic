@@ -13,6 +13,7 @@
 
 - **GitHub:** [`TerminalDev-1/Cosmic`](https://github.com/TerminalDev-1/Cosmic) (Apache-2.0)
 - **Hugging Face:** [`VoidOSS`](https://huggingface.co/VoidOSS) (all `v0.1`–`v0.7 [Legacy]` checkpoints preserved)
+  - **HF Publishing Rule (Update Existing Repo, Don't Proliferate Repos):** Whenever publishing a new working checkpoint that succeeds/supersedes an earlier checkpoint in this project, **update the existing Hugging Face repository** in place with the new checkpoint, updated metrics, and README instead of creating a brand-new Hugging Face repo for every milestone checkpoint.
 
 ---
 
@@ -41,7 +42,7 @@
 
        | Architecture | Latest checkpoint | Step | Val BPC | 4-bit file | Status |
        | :--- | :--- | :---: | :---: | :--- | :--- |
-       | **`Cosmic Transformer 1.7B` (Active, `plan.md`)** | `cosmic_tf_1_7b_50m.ctrans` (`CTR2`, `1.93 GB`, `1.69B` unique / `250.08M` active / `5.03B` effective @ `K=3` loops, `3.26 GB` active VRAM, `0.0 MB` Pinned RAM) | `312` (`5.11M` toks) | **`0.8345`** (`cosmic_tf_sota_v1`, `val_loss=1.1048`) | — | **Active Build — 50m From-Scratch (`Stage 1A 25m` `1.9485` → `Stage 1B 50m` `0.8345`, `past_diff=0.00e0`, `doc_leak=0.00e0`); Three.js + `<think>` + Tool-Call structure formed, needs Stage 2+ tokens (`~24%` of 1 epoch so far)** |
+       | **`Cosmic Transformer 1.7B` (Active, `plan.md`)** | `cosmic_tf_1_7b_75m.ctrans` (`CTR2`, `1.93 GB`, `1.69B` unique / `250.08M` active / `5.03B` effective @ `K=3` loops, `3.26 GB` active VRAM, `0.0 MB` Pinned RAM) | `459` (`7.52M` toks) | **`0.4663`** (`cosmic_tf_sota_v1`, `val_loss=0.6173`) | — | **Active Build — 75m From-Scratch (`1A 25m` `1.9485` → `1B 50m` `0.8345` → `2A 75m` `0.4663`, `past_diff=0.00e0`, `doc_leak=0.00e0`); valid JSON `<tool_call>` with exact `min→max` fix + clean Three.js `<think>` & ES module start (`~36%` of 1 epoch)** |
        | `Cosmic v0.6 (1B MoE) [Legacy]` | `cosmic_v06_1b_omni_190m.ccosmic` | `3202` | `0.6979` (`v3`) | `cosmic_v06_1b_omni_190m_cb4.ccosmic-cb` (`0.7023`) | **Archived `[Legacy]` (Frozen / Alpha-Only)** |
        | `Cosmic v0.7 (4.13B MoE) [Legacy]` | `cosmic_v07_4b_omni_225m.ccosmic` (`CSK7`) | `1646` | `0.1422` (`v6` flair val) | `cosmic_v07_4b_omni_225m_cb4.ccosmic-cb` (`0.1534`) | **Archived `[Legacy]` (Zero-Attention Dead End, `2026-12-04`)** |
 

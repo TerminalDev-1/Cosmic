@@ -10,7 +10,7 @@
 
 | Model | Architecture | Unique / Active / Effective Params | Latest Checkpoint (`gpupc`) | Step | Corpus & Val BPC | Peak VRAM | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :--- |
-| **`Cosmic Transformer 1.7B` (`50m`)** | Pure Rust + CUDA, Full `T × T` BF16-TC MLA + Looped Core (`K=3`, `L=14`) + 128-tok Chunked Draft LM-Head + Sparse MoE (`18E/Top-2`) + 100% Pure-VRAM Zero-`G_acc` Engine | `1.69B` / `250.08M` / `5.03B` | `cosmic_tf_1_7b_50m.ctrans` (`1.93 GB`, `CTR2`) | `312` (`5.11M` toks) | `cosmic_tf_sota_v1` (**`0.8345`** BPC, `val_loss=1.1048`) | `3.26 GB` (`0.0 MB` Pinned RAM) | **Active Default Resume Target** (`Stage 1A 25m` `1.9485` → `Stage 1B 50m` `0.8345`, `past_diff=0.00e0`, `doc_leak=0.00e0`) |
+| **`Cosmic Transformer 1.7B` (`75m`)** | Pure Rust + CUDA, Full `T × T` BF16-TC MLA + Looped Core (`K=3`, `L=14`) + 128-tok Chunked Draft LM-Head + Sparse MoE (`18E/Top-2`) + 100% Pure-VRAM Zero-`G_acc` Engine | `1.69B` / `250.08M` / `5.03B` | `cosmic_tf_1_7b_75m.ctrans` (`1.93 GB`, `CTR2`) | `459` (`7.52M` toks) | `cosmic_tf_sota_v1` (**`0.4663`** BPC, `val_loss=0.6173`) | `3.26 GB` (`0.0 MB` Pinned RAM) | **Active Default Resume Target** (`1A 25m` `1.9485` → `1B 50m` `0.8345` → `2A 75m` `0.4663`, valid JSON `<tool_call>` + Three.js `<think>`, `past_diff=0.00e0`, `doc_leak=0.00e0`) |
 
 ---
 
